@@ -67,10 +67,19 @@ STATUS_BLOCKED = "BLOCKED"
 
 CF_CHALLENGE_MARKERS = ("just a moment", "cf-challenge", "attention required")
 
+# Shopify renders automatic/line-item discounts inside the same Order Summary
+# cell as the variant, e.g. "Black Size: 2 Discount code MON10 (-$15.99)".
+# The discount is checkout metadata, not part of the selected option value.
+_CHECKOUT_DISCOUNT_METADATA = re.compile(
+    r"\s*(?:discount\s+code\s+(?:[^\s()]+\s+)?|[^\s()]*[A-Za-z][^\s()]*\s+)"
+    r"\(\s*-\s*\$[\d.,]+\s*\)",
+    re.IGNORECASE,
+)
+
 
 def checkout_variant_matches(variant: str, color: str, size: str) -> tuple[bool, bool]:
     """Compare complete checkout option values; ambiguous text fails closed."""
-    text = normalize(variant)
+    text = normalize(_CHECKOUT_DISCOUNT_METADATA.sub(" ", normalize(variant)))
     expected_color, expected_size = normalize(color), normalize(size)
     parts = re.split(r"\s+size\s*:\s*", text, maxsplit=1, flags=re.IGNORECASE)
     if len(parts) != 2:
