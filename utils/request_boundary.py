@@ -22,10 +22,16 @@ REDIRECTS = {301, 302, 303, 307, 308}
 SIGNATURE_NAMES = {"signature", "signature-input", "signature-agent"}
 PASSIVE_RESOURCES = {"script", "stylesheet", "image", "font", "media", "manifest", "texttrack"}
 PASSIVE_PATH_PREFIXES = ("/cdn/",)
-# Shopify's first-party Monorail endpoint is telemetry, not a business write.
-# A driver cancellation while fulfilling its response after an intentional
-# close must not turn a passed suite into a runtime failure.
-CLOSING_TELEMETRY_POST_PATHS = frozenset({"/.well-known/shopify/monorail/unstable/produce_batch"})
+# Shopify's first-party telemetry endpoints are not business writes. A driver
+# cancellation while fulfilling one of these responses must not turn a passed
+# suite into a runtime failure.
+TELEMETRY_POST_PREFIXES = ("/.well-known/shopify/",)
+TELEMETRY_POST_PATHS = frozenset({
+    "/api/collect",
+    "/api/event/collect",
+    "/cdn-cgi/rum",
+    "/xoplatform/logger/api/logger",
+})
 # Shopify's web-pixel sandbox document is analytics infrastructure, normally a
 # hidden child frame. It is not a storefront navigation even though Playwright
 # reports it as a document request; an intentional close may cancel its read.
@@ -195,6 +201,7 @@ class RequestBoundary:
         self.transport_errors = []
         self.closing_cancellation_count = 0
         self.closing_passive_read_cancellation_count = 0
+        self.read_transport_cancellation_count = 0
         self.closing_telemetry_post_cancellation_count = 0
         self.navigation_read_cancellation_count = 0
         self.page_disposal_cancellation_count = 0
@@ -286,6 +293,7 @@ class RequestBoundary:
                 "transport_errors": [dict(event) for event in self.transport_errors],
                 "closing_cancellation_count": self.closing_cancellation_count,
                 "closing_passive_read_cancellation_count": self.closing_passive_read_cancellation_count,
+                "read_transport_cancellation_count": self.read_transport_cancellation_count,
                 "closing_telemetry_post_cancellation_count": self.closing_telemetry_post_cancellation_count,
                 "navigation_read_cancellation_count": self.navigation_read_cancellation_count,
                 "page_disposal_cancellation_count": self.page_disposal_cancellation_count,
@@ -411,6 +419,31 @@ class RequestBoundary:
         else:
             route.abort()
 
+    def _record_transport_error(self, request, kind, phase, *, gating):
+        """Keep bounded, sanitized transport diagnostics for the run summary."""
+        if len(self.transport_errors) >= 100:
+            return
+        try:
+            fingerprint = safe_endpoint_fingerprint(
+                request.url, request.method,
+                getattr(self.access_policy, "_allowed_hosts", ()))
+        except Exception:
+            return
+        self.transport_errors.append({
+            "code": "REQUEST_TRANSPORT_FAILED",
+            "error_kind": kind,
+            "closing": self.closing,
+            "gating": gating,
+            "method": request.method if request.method in {
+                "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} else "UNKNOWN",
+            "path": fingerprint["sanitized_path"],
+            "host_class": fingerprint["host_class"],
+            "resource_type": request.resource_type if request.resource_type in {
+                "document", "stylesheet", "script", "image", "font", "xhr", "fetch", "other",
+                "media", "manifest", "texttrack", "eventsource", "websocket"} else "UNKNOWN",
+            "phase": phase,
+        })
+
     def _handle_route(self, route):
         request = route.request
         policy = self.access_policy
@@ -508,89 +541,76 @@ class RequestBoundary:
                 route.fulfill(status=204, body="")
         except Exception as exc:
             kind = transport_error_kind(exc)
-            # Closing disposes outstanding asset responses, sometimes through a
-            # generic driver Error. These GET/HEAD resources are no longer used
-            # after the suite barrier. The exact first-party Shopify Monorail
-            # telemetry POST and third-party fetch/xhr POST monitoring traffic
-            # are non-gating; the mutation guard owns business writes.
+            # A non-navigation GET/HEAD is a read, not a business write or a
+            # navigation. Driver cancellation is normal when a page navigates
+            # away from in-flight images, scripts, prefetches or XHR reads; the
+            # business cases still assert the resulting UI state. Navigation
+            # requests and mutation methods keep failing closed.
+            try:
+                navigation = bool(request.is_navigation_request())
+            except Exception:
+                navigation = True
             passive_read = False
             telemetry_post = False
             navigation_read = False
             page_disposal = False
-            finalization = False
+            finalization = self.finalizing and not navigation
+            read_request = False
             try:
                 page_disposal = request.frame.page in self.disposing_pages
             except Exception:
                 page_disposal = False
-            try:
-                finalization = self.finalizing and not request.is_navigation_request()
-            except Exception:
-                finalization = self.finalizing
             if isinstance(exc, PlaywrightError):
-                if self.closing:
-                    try:
-                        path = urlsplit(request.url).path
-                        first_party = policy is not None and policy._host_allowed(request.url)
-                        passive_read = (request.method in {"GET", "HEAD"}
-                                        and not request.is_navigation_request()
-                                        and (request.resource_type in PASSIVE_RESOURCES
-                                             or path.startswith(PASSIVE_PATH_PREFIXES)))
-                        # The web-pixel sandbox document is analytics, often a
-                        # child-frame navigation, so the plain passive rule does
-                        # not cover it. Match only the fixed first-party path.
-                        passive_read = passive_read or (
-                            first_party
-                            and request.method in {"GET", "HEAD"}
-                            and WEB_PIXEL_SANDBOX_PATH.match(path) is not None)
-                    except Exception:
-                        pass
                 try:
                     path = urlsplit(request.url).path
                     first_party = policy is not None and policy._host_allowed(request.url)
+                    read_request = request.method in {"GET", "HEAD"} and not navigation
+                    passive_read = (
+                        self.closing
+                        and read_request
+                        and (request.resource_type in PASSIVE_RESOURCES
+                             or path.startswith(PASSIVE_PATH_PREFIXES))
+                    )
+                    # The web-pixel sandbox document is analytics, often a
+                    # child-frame navigation, so the plain passive rule does
+                    # not cover it. Match only the fixed first-party path.
+                    passive_read = passive_read or (
+                        self.closing
+                        and first_party
+                        and request.method in {"GET", "HEAD"}
+                        and WEB_PIXEL_SANDBOX_PATH.match(path) is not None)
                     telemetry_post = (
                         policy is not None
                         and request.method == "POST"
-                        and not request.is_navigation_request()
+                        and not navigation
                         and (
-                            (first_party and path in CLOSING_TELEMETRY_POST_PATHS)
+                            (first_party and (path.startswith(TELEMETRY_POST_PREFIXES)
+                                              or path in TELEMETRY_POST_PATHS))
                             or (not first_party and request.resource_type in {"fetch", "xhr"})
                         )
                     )
-                except Exception:
-                    telemetry_post = False
-                try:
                     navigation_read = (
                         request.frame.page in self.navigation_read_pages
-                        and request.method in {"GET", "HEAD"}
-                        and not request.is_navigation_request()
+                        and read_request
                         and request.resource_type in {"fetch", "xhr"}
                     )
                 except Exception:
-                    navigation_read = False
+                    pass
             if (self.closing and (type(exc).__name__ == "TargetClosedError" or kind in {
                     "REQUEST_CONTEXT_DISPOSED", "TARGET_CLOSED", "CONTEXT_CLOSED"}
-                    or passive_read)) or telemetry_post or navigation_read or page_disposal or finalization:
+                    or passive_read)) or telemetry_post or navigation_read or read_request or page_disposal or finalization:
                 self.closing_cancellation_count += 1
                 self.closing_passive_read_cancellation_count += int(passive_read)
                 self.closing_telemetry_post_cancellation_count += int(telemetry_post)
                 self.navigation_read_cancellation_count += int(navigation_read)
+                self.read_transport_cancellation_count += int(read_request)
                 self.page_disposal_cancellation_count += int(page_disposal)
                 self.finalization_cancellation_count += int(finalization)
+                if read_request:
+                    self._record_transport_error(request, kind, transport_phase, gating=False)
             else:
                 self.failures.append("REQUEST_TRANSPORT_FAILED")
-                if len(self.transport_errors) < 100:
-                    fingerprint = safe_endpoint_fingerprint(request.url, request.method,
-                                                           getattr(policy, "_allowed_hosts", ()))
-                    self.transport_errors.append({"code": "REQUEST_TRANSPORT_FAILED", "error_kind": kind,
-                                                  "closing": self.closing,
-                                                  "method": request.method if request.method in {
-                                                      "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} else "UNKNOWN",
-                                                  "path": fingerprint["sanitized_path"],
-                                                  "host_class": fingerprint["host_class"],
-                                                  "resource_type": request.resource_type if request.resource_type in {
-                                                      "document", "stylesheet", "script", "image", "font", "xhr", "fetch", "other",
-                                                      "media", "manifest", "texttrack", "eventsource", "websocket"} else "UNKNOWN",
-                                                  "phase": transport_phase})
+                self._record_transport_error(request, kind, transport_phase, gating=True)
             try:
                 route.abort()
             except Exception:

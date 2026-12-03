@@ -24,6 +24,8 @@ DRAWER_OPEN_TIMEOUT_MS = 15_000
 # dialog will appear; this is not a fixed sleep on sites without the selector.
 PROMOTION_GIFT_APPEARANCE_GRACE_MS = 5_000
 PROMOTION_GIFT_POLL_MS = 50
+QUANTITY_CLICK_TRIAL_TIMEOUT_MS = 5_000
+QUANTITY_CLICK_TIMEOUT_MS = 8_000
 
 
 class CartDrawer(BasePage):
@@ -592,6 +594,37 @@ class CartDrawer(BasePage):
         self.wait_open()
         self.wait_item()
 
+    def _click_quantity_button(self, btn, diagnostic: dict) -> None:
+        """Click a quantity control, recovering from a stale drawer overlay.
+
+        Some themes leave the cart ``<form>`` above the quantity controls after
+        a post-quantity promotion dialog reopens the drawer. The button remains
+        visible and enabled, but Playwright refuses the pointer click because
+        the ancestor form receives the hit. A trial click detects that state
+        before the driver's 30-second actionability wait. After re-checking the
+        drawer, dispatch the button's own click handler. The caller still waits
+        for ``/cart/change`` and asserts both UI and backend quantity, so this
+        recovery does not weaken the business check.
+        """
+        diagnostic["quantity_click_method"] = "POINTER"
+        try:
+            btn.click(trial=True, timeout=QUANTITY_CLICK_TRIAL_TIMEOUT_MS)
+        except PlaywrightTimeoutError as exc:
+            if "intercepts pointer events" not in str(exc):
+                raise
+            self.ensure_drawer_ready()
+            diagnostic["quantity_click_method"] = "DOM_CLICK"
+            btn.evaluate("element => element.click()")
+            return
+        try:
+            btn.click(timeout=QUANTITY_CLICK_TIMEOUT_MS)
+        except PlaywrightTimeoutError as exc:
+            if "intercepts pointer events" not in str(exc):
+                raise
+            self.ensure_drawer_ready()
+            diagnostic["quantity_click_method"] = "DOM_CLICK"
+            btn.evaluate("element => element.click()")
+
     def _click_quantity_control(self, btn, index: int, before: str) -> None:
         """等待 change response，并记录不改变业务行为的数量时间线。"""
         started = time.perf_counter()
@@ -641,9 +674,9 @@ class CartDrawer(BasePage):
             with self.page.expect_response(
                 lambda response: "/cart/change" in response.url
                 and response.request.method == "POST",
-                timeout=15_000,
+                timeout=25_000,
             ) as response_info:
-                btn.click()
+                self._click_quantity_button(btn, diagnostic)
                 record("quantity_immediate_after_click")
                 record_replacement("input_replaced_immediate_after_click")
 

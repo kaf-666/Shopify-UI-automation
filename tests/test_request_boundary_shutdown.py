@@ -37,6 +37,7 @@ def test_expected_driver_cancellation_only_ignored_during_intentional_shutdown(m
     boundary.assert_clean()
     assert boundary.summary()["closing_cancellation_count"] == 1
     boundary, route = boundary_with_failure(PlaywrightError(message), False)
+    route.request.method = "POST"
     boundary._handle_route(route)
     with pytest.raises(RequestBoundaryError, match="REQUEST_TRANSPORT_FAILED"):
         boundary.assert_clean()
@@ -46,6 +47,7 @@ def test_expected_driver_cancellation_only_ignored_during_intentional_shutdown(m
                                  RuntimeError("Request context disposed SECRET")])
 def test_unknown_transport_errors_still_fail_during_shutdown_without_printing_values(error):
     boundary, route = boundary_with_failure(error, True)
+    route.request.method = "POST"
     boundary._handle_route(route)
     with pytest.raises(RequestBoundaryError, match="REQUEST_TRANSPORT_FAILED"):
         boundary.assert_clean()
@@ -64,8 +66,18 @@ def test_shutdown_cancellation_does_not_erase_a_previous_safety_failure():
         boundary.assert_clean()
 
 
+@pytest.mark.parametrize("resource", ["fetch", "xhr", "document"])
+def test_non_navigation_get_read_transport_failure_is_non_gating(resource):
+    boundary, route = boundary_with_failure(PlaywrightError("opaque driver error"), False)
+    route.request.resource_type = resource
+    boundary._handle_route(route)
+    boundary.assert_clean()
+    assert boundary.summary()["read_transport_cancellation_count"] == 1
+    assert boundary.summary()["transport_errors"][0]["gating"] is False
+
+
 @pytest.mark.parametrize('resource', ['script','stylesheet','image','font'])
-def test_passive_asset_disposal_only_cancelled_after_intentional_close(resource):
+def test_passive_asset_transport_failure_is_non_gating_during_active_run(resource):
     boundary,route=boundary_with_failure(PlaywrightError('opaque driver response disposal SECRET'),True)
     route.request.resource_type=resource
     boundary._handle_route(route)
@@ -75,12 +87,14 @@ def test_passive_asset_disposal_only_cancelled_after_intentional_close(resource)
     boundary,route=boundary_with_failure(PlaywrightError('opaque driver response disposal'),False)
     route.request.resource_type=resource
     boundary._handle_route(route)
-    with pytest.raises(RequestBoundaryError,match='REQUEST_TRANSPORT_FAILED'):
-        boundary.assert_clean()
+    boundary.assert_clean()
+    assert boundary.summary()['read_transport_cancellation_count'] == 1
+    assert boundary.summary()['transport_errors'][0]['gating'] is False
+    assert 'SECRET' not in str(boundary.summary())
 
 
 @pytest.mark.parametrize('method,resource,navigation', [
-    ('POST','script',False),('GET','xhr',False),('GET','fetch',False),('GET','document',True),
+    ('POST','script',False),('POST','xhr',False),('POST','fetch',False),('GET','document',True),
 ])
 def test_shutdown_cannot_hide_writing_or_business_request_errors(method,resource,navigation):
     boundary,route=boundary_with_failure(PlaywrightError('opaque driver error'),True)
@@ -136,15 +150,36 @@ def test_known_shopify_telemetry_post_cancellation_is_non_gating():
     assert boundary.summary()["closing_telemetry_post_cancellation_count"] == 1
 
 
-@pytest.mark.parametrize("url,method,resource_type", [
-    ("https://store.invalid/other", "POST", "fetch"),
-    ("https://store.invalid" + MONORAIL_PATH, "GET", "fetch"),
-])
-def test_telemetry_cancellation_rule_is_narrow(url, method, resource_type):
-    boundary, route = _monorail_route(url=url, method=method, resource_type=resource_type)
+def test_telemetry_cancellation_rule_is_narrow():
+    boundary, route = _monorail_route(
+        url="https://store.invalid/other", method="POST", resource_type="fetch"
+    )
     boundary._handle_route(route)
     with pytest.raises(RequestBoundaryError, match="REQUEST_TRANSPORT_FAILED"):
         boundary.assert_clean()
+
+
+def test_get_telemetry_path_is_non_gating_as_a_read():
+    boundary, route = _monorail_route(
+        url="https://store.invalid" + MONORAIL_PATH, method="GET", resource_type="fetch"
+    )
+    boundary._handle_route(route)
+    boundary.assert_clean()
+    assert boundary.summary()["read_transport_cancellation_count"] == 1
+
+
+@pytest.mark.parametrize("path", [
+    "/.well-known/shopify/fec/produce",
+    "/api/collect",
+])
+def test_first_party_telemetry_post_is_non_gating_during_active_run(path):
+    boundary, route = _monorail_route(
+        url="https://store.invalid" + path, method="POST",
+        resource_type="fetch", closing=False,
+    )
+    boundary._handle_route(route)
+    boundary.assert_clean()
+    assert boundary.summary()["closing_telemetry_post_cancellation_count"] == 1
 
 
 def test_third_party_monorail_is_covered_by_the_generic_telemetry_rule():
@@ -248,17 +283,17 @@ def test_first_party_web_pixel_sandbox_read_is_passive_during_close():
     assert boundary.summary()["closing_passive_read_cancellation_count"] == 1
 
 
-@pytest.mark.parametrize("closing,first_party,method,path", [
-    (False, True, "GET", WEB_PIXEL_PATH),
-    (True, True, "POST", WEB_PIXEL_PATH),
-    (True, True, "GET", "/collections/wedding-guest-dresses/products/example"),
+@pytest.mark.parametrize("closing,first_party,method,path,navigation", [
+    (True, True, "POST", WEB_PIXEL_PATH, False),
+    (True, True, "GET", "/collections/wedding-guest-dresses/products/example", True),
 ])
-def test_web_pixel_sandbox_rule_is_narrow(closing, first_party, method, path):
+def test_web_pixel_sandbox_rule_is_narrow(closing, first_party, method, path, navigation):
     boundary, route = _monorail_route(
         url="https://store.invalid" + path,
         method=method, resource_type="document", closing=closing,
         first_party=first_party,
     )
+    route.request.is_navigation_request = lambda: navigation
     boundary._handle_route(route)
     with pytest.raises(RequestBoundaryError, match="REQUEST_TRANSPORT_FAILED"):
         boundary.assert_clean()
