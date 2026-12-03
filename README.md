@@ -37,16 +37,17 @@ providers, paths and writing redirects still fail. The Google pagead
 viewthrough-to-1p family additionally requires an identical numeric ad ID.
 During intentional browser disposal, in-flight passive asset reads (including
 first-party `/cdn/` resources and the first-party Shopify web-pixel sandbox
-document) may be canceled without gating the run. During an intentional Browse
-candidate navigation, non-navigation GET/HEAD fetch/xhr reads from the
-collection page (theme quick-view/prefetch) are counted as navigation-read
-noise. The exact first-party Shopify Monorail telemetry POST
-(`/.well-known/shopify/monorail/unstable/produce_batch`) is non-gating in any
-phase. Third-party fetch/xhr POST monitoring traffic is also non-gating because
-the mutation guard owns business writes. After all cases are complete, remaining
-non-navigation transport noise during finalization is counted as non-gating;
-navigation remains gating and business writes remain covered by the mutation
-audit.
+document) may be canceled without gating the run. Non-navigation GET/HEAD reads
+are non-gating read traffic throughout the active run: navigation can cancel
+images, scripts, prefetches or XHR reads, and the business cases still assert the
+resulting UI state. Navigation requests and mutation methods remain gating.
+First-party telemetry POSTs under `/.well-known/shopify/` and the fixed
+`/api/collect`, `/api/event/collect` and `/cdn-cgi/rum` analytics paths are
+non-gating in any phase. Third-party fetch/xhr POST monitoring traffic is also
+non-gating because the mutation guard owns business writes. After all cases are
+complete, remaining non-navigation transport noise during finalization is
+counted as non-gating; navigation remains gating and business writes remain
+covered by the mutation audit.
 The observed main-frame Shop `/accounts/sur` bridge has a separate bounded GET
 path: no signing, authorization, referral headers or cookies are sent; only 3xx
 responses returning to the same original storefront endpoint are accepted. Source

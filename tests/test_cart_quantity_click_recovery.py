@@ -1,0 +1,88 @@
+"""Quantity-control click recovery for a stale cart-form overlay."""
+
+from __future__ import annotations
+
+import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+from pages.cart_drawer import CartDrawer
+
+
+class _Button:
+    def __init__(self, trial_error=None, click_error=None) -> None:
+        self.trial_error = trial_error
+        self.click_error = click_error
+        self.click_calls = []
+        self.dom_clicks = 0
+
+    def click(self, **kwargs):
+        self.click_calls.append(kwargs)
+        error = self.trial_error if kwargs.get("trial") else self.click_error
+        if error is not None:
+            raise error
+
+    def evaluate(self, _script):
+        self.dom_clicks += 1
+
+
+def _drawer(monkeypatch) -> tuple[CartDrawer, list[str]]:
+    drawer = object.__new__(CartDrawer)
+    events = []
+
+    def ready():
+        events.append("ready")
+
+    monkeypatch.setattr(drawer, "ensure_drawer_ready", ready)
+    return drawer, events
+
+
+def _intercepted(message="form intercepts pointer events") -> PlaywrightTimeoutError:
+    return PlaywrightTimeoutError(message)
+
+
+def test_pointer_click_is_used_when_actionability_passes(monkeypatch):
+    drawer, events = _drawer(monkeypatch)
+    button = _Button()
+    diagnostic = {}
+
+    drawer._click_quantity_button(button, diagnostic)
+
+    assert diagnostic["quantity_click_method"] == "POINTER"
+    assert events == []
+    assert button.dom_clicks == 0
+    assert [call.get("trial", False) for call in button.click_calls] == [True, False]
+
+
+def test_trial_interception_recovers_with_dom_click(monkeypatch):
+    drawer, events = _drawer(monkeypatch)
+    button = _Button(trial_error=_intercepted())
+    diagnostic = {}
+
+    drawer._click_quantity_button(button, diagnostic)
+
+    assert diagnostic["quantity_click_method"] == "DOM_CLICK"
+    assert events == ["ready"]
+    assert button.dom_clicks == 1
+
+
+def test_real_click_interception_recovers_with_dom_click(monkeypatch):
+    drawer, events = _drawer(monkeypatch)
+    button = _Button(click_error=_intercepted())
+    diagnostic = {}
+
+    drawer._click_quantity_button(button, diagnostic)
+
+    assert diagnostic["quantity_click_method"] == "DOM_CLICK"
+    assert events == ["ready"]
+    assert button.dom_clicks == 1
+
+
+def test_non_interception_timeout_still_fails(monkeypatch):
+    drawer, events = _drawer(monkeypatch)
+    button = _Button(trial_error=_intercepted("locator timed out"))
+
+    with pytest.raises(PlaywrightTimeoutError):
+        drawer._click_quantity_button(button, {})
+
+    assert events == []
+    assert button.dom_clicks == 0

@@ -69,9 +69,10 @@ CF_CHALLENGE_MARKERS = ("just a moment", "cf-challenge", "attention required")
 
 # Shopify renders automatic/line-item discounts inside the same Order Summary
 # cell as the variant, e.g. "Black Size: 2 Discount code MON10 (-$15.99)".
+# Discount names can contain spaces: "CYBER MONDAY 15% OFF (-$27.74)".
 # The discount is checkout metadata, not part of the selected option value.
 _CHECKOUT_DISCOUNT_METADATA = re.compile(
-    r"\s*(?:discount\s+code\s+(?:[^\s()]+\s+)?|[^\s()]*[A-Za-z][^\s()]*\s+)"
+    r"\s*(?:discount\s+code\s+[^()]*?|[^\s()]*[A-Za-z][^\s()]*\s*)"
     r"\(\s*-\s*\$[\d.,]+\s*\)",
     re.IGNORECASE,
 )
