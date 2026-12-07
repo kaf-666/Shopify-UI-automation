@@ -20,7 +20,7 @@ def initialize() {
     env.CI_SCHEMA_GATE = 'NOT_RUN'
     def roots = [website_smoke_v1: 'artifacts/website-smoke-v1',
                  website_smoke_readonly_v1: 'artifacts/website-smoke-readonly-v1']
-    if (!(env.CI_SITE in ['mondressy', 'lavetir', 'shirees']) ||
+    if (!(env.CI_SITE in ['mondressy', 'lavetir', 'shirees', 'nafori']) ||
         !roots.containsKey(env.CI_SUITE) ||
         !(env.CI_VIEWPORT in ['both', 'desktop', 'mobile'])) {
         error('Invalid fixed CI target or viewport')
@@ -146,7 +146,7 @@ def failureSummary(String code) {
     def sha = safe(env.GIT_COMMIT_SHA, /[a-f0-9]{40}|[a-f0-9]{64}/)
     def build = safe(env.BUILD_NUMBER, /[0-9]+/)
     def run = safe(env.CI_RUN_ID, /[A-Za-z0-9][A-Za-z0-9._-]{0,127}/)
-    def site = safe(env.CI_SITE, /mondressy|lavetir|shirees/)
+    def site = safe(env.CI_SITE, /mondressy|lavetir|shirees|nafori/)
     def suite = safe(env.CI_SUITE, /website_smoke_v1|website_smoke_readonly_v1/)
     def viewport = safe(env.CI_VIEWPORT, /both|desktop|mobile/)
     def step = safe(env.CI_LAST_STEP, /checkout|environment|dependencies|browsers|prepare|static|runtime|access|variant-diagnostic|smoke|secret|schema/)

@@ -65,6 +65,11 @@ def test_entry_keeps_parameters_schedule_stage_names_and_operational_options(sit
     assert "artifacts/**" not in text and "output/**" not in text
 
 
+def test_adapter_accepts_every_fixed_site():
+    assert "['mondressy', 'lavetir', 'shirees', 'nafori']" in ADAPTER
+    assert "/mondressy|lavetir|shirees|nafori/" in ADAPTER
+
+
 def test_adapter_preserves_smoke_failure_status_and_archive_before_acknowledgement():
     assert "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" in ADAPTER
     assert 'env.CI_PYTHON_EXIT_CODE = "${code}"' in ADAPTER
