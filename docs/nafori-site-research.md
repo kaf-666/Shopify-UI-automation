@@ -2,7 +2,7 @@
 
 - 调研日期：2026-12-04
 - 目标站点：<https://www.nafori.com/>
-- 调研范围：只读 DOM / 页面能力 / 访问策略 / 本地试跑 / CI 接入。CI 代码在 PR #36；NAFORI 的 Jenkins Readonly/Full 任务已创建，先在 feature branch 验证，合并后切回 `*/main`。
+- 调研范围：只读 DOM / 页面能力 / 访问策略 / 本地试跑 / CI 接入。CI 代码在 PR #36；Nafori 的 Jenkins Readonly/Full 任务已创建，已合并并切回 `*/main`。
 - 结论：**NAFORI 可接入。当前出口加入 NAFORI Cloudflare allowlist 后，Readonly both 22/22 PASS、Full both 30/30 PASS（两次连续 Full 通过，0 unexpected/high-risk mutation）。唯一代码修复是 mobile checkout 变体文本拼接解析。CI/Jenkins 出口必须保持在 allowlist 中。**
 
 ## 1. 站点概况
@@ -152,8 +152,8 @@ Proxy: direct mode
 
 | 任务 | 结果 |
 | --- | --- |
-| `NAFORI - Website Smoke - Readonly` #2 | **SUCCESS，22/22**；CI publication ACKNOWLEDGED |
-| `NAFORI - Website Smoke - Full` #2 | **SUCCESS，30/30**；12 个文件扫描，CI publication ACKNOWLEDGED |
+| `Nafori - Website Smoke - Readonly` #2 | **SUCCESS，22/22**；CI publication ACKNOWLEDGED |
+| `Nafori - Website Smoke - Full` #2 | **SUCCESS，30/30**；12 个文件扫描，CI publication ACKNOWLEDGED |
 | `Framework - Offline Regression` PR #36 | pytest 1389 passed / 2 skipped；其余 gate 继续运行 |
 
 Readonly/Full 的 Jenkins 控制台都显示 `Site: nafori`、`Credentials: loaded`、`Expires: 2027-01-13T07:30:55+00:00`，并完成 signed access 检查。合并后需把两个 job 的 Branch Specifier 从 feature branch 切回 `*/main`。
@@ -362,7 +362,7 @@ Desktop 的失败点不是选择器：
    - Jenkins credentials 绑定 `NAFORI_US_SHOPIFY_SIGNATURE`、`NAFORI_US_SHOPIFY_SIGNATURE_INPUT`、`NAFORI_US_SHOPIFY_SIGNATURE_AGENT`；
    - 已更新 `test_nafori_config.py`、`test_jenkins_pipeline_split.py`、`test_ci_run_context.py` 等站点参数化；
    - 已更新 README 的站点/凭据/Jenkins 表。
-3. **Jenkins 首跑**：已创建 `NAFORI - Website Smoke - Readonly` / `NAFORI - Website Smoke - Full`，先在 feature branch `feat/nafori-ci-onboarding` 验证；合并后把 job 的 Branch Specifier 改为 `*/main` 并保留 schedule。Full 首轮带 `--traffic-inventory`。
+3. **Jenkins 首跑**：已创建 `Nafori - Website Smoke - Readonly` / `Nafori - Website Smoke - Full`，先在 feature branch `feat/nafori-ci-onboarding` 验证；合并后已切回 `*/main` 并保留 schedule。Full 首轮带 `--traffic-inventory`。
 4. **稳定性基线**：至少保留一次完整 Readonly/both 和两次连续 Full/both 作为候选基线；正式稳定性历史仍按项目现有规则记录。
 
 ## 8. 结论

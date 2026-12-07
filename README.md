@@ -1,6 +1,6 @@
 # Shopify UI Automation
 
-Shopify / DTC UI automation for **Mondressy, Lavetir, Shirees and NAFORI**. Each site
+Shopify / DTC UI automation for **Mondressy, Lavetir, Shirees and Nafori**. Each site
 supports two independent production contracts:
 
 | Contract | Per viewport / both | Behavior | CLI |
@@ -82,10 +82,10 @@ existing credentials into the process environment or Jenkins credentials binding
 | Mondressy | `MONDRESSY_US_SHOPIFY_` |
 | Lavetir | `LAVETIR_US_SHOPIFY_` |
 | Shirees | `SHIREES_US_SHOPIFY_` |
-| NAFORI | `NAFORI_US_SHOPIFY_` |
+| Nafori | `NAFORI_US_SHOPIFY_` |
 
 Each prefix requires `SIGNATURE`, `SIGNATURE_INPUT`, `SIGNATURE_AGENT`. Values,
-cookies and signing keys must never be committed or printed. NAFORI's Cloudflare
+cookies and signing keys must never be committed or printed. Nafori's Cloudflare
 also requires the runner/Jenkins egress to be allowlisted; signed requests from a
 non-allowlisted egress receive a Cloudflare `403`. Initial requests are
 signed only for the exact HTTPS hosts in `configs/sites/<site>.yaml`; protected
@@ -123,7 +123,7 @@ missing cases.
 | 2 | CLI, viewport, configuration or artifact-directory error |
 
 Full optionally accepts `--traffic-inventory` (read-only network observation).
-Lavetir/Shirees/NAFORI Full CI enable it; Mondressy Full does not. Sanitized
+Lavetir/Shirees/Nafori Full CI enable it; Mondressy Full does not. Sanitized
 `traffic/requests.jsonl`, `summary.json`, `summary.txt` contain no full headers,
 bodies, cookies, query values or checkout tokens. It does not change requests or
 observe separate APIRequestContext traffic. Offline validation:
@@ -195,7 +195,7 @@ is provided. That compatibility mode is not used by CI.
 
 The eight enabled formal jobs under `Monitoring / Shopify / UI automation` track
 `*/main`. This table records job UI verification on **2026-10-19** for the first
-six jobs and **2026-12-07** for the NAFORI entries. Expressions
+six jobs and **2026-12-07** for the Nafori entries. Expressions
 use the Jenkins scheduler's configured timezone, not the reader's local timezone;
 `H` is Jenkins' stable hashed offset. Recheck UI after operational changes.
 
@@ -207,8 +207,8 @@ use the Jenkins scheduler's configured timezone, not the reader's local timezone
 | Lavetir - Website Smoke - Readonly | `Jenkinsfile.readonly.lavetir` | 22 | `H H/4 * * *` | None |
 | Shirees - Website Smoke - Full | `Jenkinsfile.full.shirees` | 30 | `H 18 * * *` | Full/both |
 | Shirees - Website Smoke - Readonly | `Jenkinsfile.readonly.shirees` | 22 | `H 1-23/4 * * *` | None |
-| NAFORI - Website Smoke - Full | `Jenkinsfile.full.nafori` | 30 | `H 20 * * *` | Full/both |
-| NAFORI - Website Smoke - Readonly | `Jenkinsfile.readonly.nafori` | 22 | `H 3-23/4 * * *` | None |
+| Nafori - Website Smoke - Full | `Jenkinsfile.full.nafori` | 30 | `H 20 * * *` | Full/both |
+| Nafori - Website Smoke - Readonly | `Jenkinsfile.readonly.nafori` | 22 | `H 3-23/4 * * *` | None |
 
 All expose `SMOKE_VIEWPORT=both|desktop|mobile`; each binds only its own three
 credential IDs above. Lavetir Readonly alone defines source cron and optional

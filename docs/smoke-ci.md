@@ -11,7 +11,7 @@ Shared Library or extra Jenkins plugin is needed.
 | Mondressy | `Jenkinsfile.full` | `Jenkinsfile.readonly` | `MONDRESSY_US_SHOPIFY_` | off |
 | Lavetir | `Jenkinsfile.full.lavetir` | `Jenkinsfile.readonly.lavetir` | `LAVETIR_US_SHOPIFY_` | on |
 | Shirees | `Jenkinsfile.full.shirees` | `Jenkinsfile.readonly.shirees` | `SHIREES_US_SHOPIFY_` | on |
-| NAFORI | `Jenkinsfile.full.nafori` | `Jenkinsfile.readonly.nafori` | `NAFORI_US_SHOPIFY_` | on |
+| Nafori | `Jenkinsfile.full.nafori` | `Jenkinsfile.readonly.nafori` | `NAFORI_US_SHOPIFY_` | on |
 
 The Lavetir Readonly entry retains `H H/4 * * *` and the optional
 `VARIANT_DIAGNOSTIC=false` parameter. The diagnostic still checks the mobile
