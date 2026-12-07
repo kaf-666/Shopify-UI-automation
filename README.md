@@ -1,6 +1,6 @@
 # Shopify UI Automation
 
-Shopify / DTC UI automation for **Mondressy, Lavetir and Shirees**. Each site
+Shopify / DTC UI automation for **Mondressy, Lavetir, Shirees and NAFORI**. Each site
 supports two independent production contracts:
 
 | Contract | Per viewport / both | Behavior | CLI |
@@ -82,9 +82,12 @@ existing credentials into the process environment or Jenkins credentials binding
 | Mondressy | `MONDRESSY_US_SHOPIFY_` |
 | Lavetir | `LAVETIR_US_SHOPIFY_` |
 | Shirees | `SHIREES_US_SHOPIFY_` |
+| NAFORI | `NAFORI_US_SHOPIFY_` |
 
 Each prefix requires `SIGNATURE`, `SIGNATURE_INPUT`, `SIGNATURE_AGENT`. Values,
-cookies and signing keys must never be committed or printed. Initial requests are
+cookies and signing keys must never be committed or printed. NAFORI's Cloudflare
+also requires the runner/Jenkins egress to be allowlisted; signed requests from a
+non-allowlisted egress receive a Cloudflare `403`. Initial requests are
 signed only for the exact HTTPS hosts in `configs/sites/<site>.yaml`; protected
 redirects are handled by the boundary described above. Proxy defaults to off;
 optional settings are `SHOPIFY_PROXY_SERVER`, `SHOPIFY_PROXY_USERNAME`,
@@ -98,9 +101,10 @@ validation rejects unsupported configurations before creating a browser.
 python scripts/run_website_smoke_v1.py --site mondressy --viewport both
 python scripts/run_website_smoke_readonly_v1.py --site lavetir --viewport both
 python scripts/run_website_smoke_readonly_v1.py --site shirees --viewport mobile
+python scripts/run_website_smoke_v1.py --site nafori --viewport both
 ```
 
-Both CLIs accept `--site mondressy|lavetir|shirees` and
+Both CLIs accept `--site mondressy|lavetir|shirees|nafori` and
 `--viewport both|desktop|mobile`; viewport defaults to `both`, omitted site uses
 `settings.default_site`. Explicit `--run-id` must be unique. CI also supplies
 `--run-context`, reserved before smoke. Existing run directories are never reused.
@@ -119,7 +123,7 @@ missing cases.
 | 2 | CLI, viewport, configuration or artifact-directory error |
 
 Full optionally accepts `--traffic-inventory` (read-only network observation).
-Lavetir/Shirees Full CI enable it; Mondressy Full does not. Sanitized
+Lavetir/Shirees/NAFORI Full CI enable it; Mondressy Full does not. Sanitized
 `traffic/requests.jsonl`, `summary.json`, `summary.txt` contain no full headers,
 bodies, cookies, query values or checkout tokens. It does not change requests or
 observe separate APIRequestContext traffic. Offline validation:
@@ -147,7 +151,7 @@ case counts, failures, BLOCKED dependency chains, diagnostics, evidence availabi
 and lifecycle/audit state. Local reports say `LOCAL_UNVALIDATED`; omitted local
 commit/build metadata is `UNKNOWN`, not inferred from another run.
 
-The six formal CI jobs reserve `artifacts/ci/<run_id>/run_context.json`. Results
+The eight formal CI jobs reserve `artifacts/ci/<run_id>/run_context.json`. Results
 carry the exact suite/site/run/SHA/job/build/viewport identity. Schema, stability
 and publication consume that explicit path, never latest-file selection. CI
 rebuilds the summary from validated frozen results and publishes only:
@@ -189,8 +193,9 @@ is provided. That compatibility mode is not used by CI.
 
 ## Jenkins jobs and schedules
 
-The six enabled formal jobs under `Monitoring / Shopify / UI automation` track
-`*/main`. This table records job UI verification on **2026-10-19**. Expressions
+The eight enabled formal jobs under `Monitoring / Shopify / UI automation` track
+`*/main`. This table records job UI verification on **2026-10-19** for the first
+six jobs and **2026-12-07** for the NAFORI entries. Expressions
 use the Jenkins scheduler's configured timezone, not the reader's local timezone;
 `H` is Jenkins' stable hashed offset. Recheck UI after operational changes.
 
@@ -202,6 +207,8 @@ use the Jenkins scheduler's configured timezone, not the reader's local timezone
 | Lavetir - Website Smoke - Readonly | `Jenkinsfile.readonly.lavetir` | 22 | `H H/4 * * *` | None |
 | Shirees - Website Smoke - Full | `Jenkinsfile.full.shirees` | 30 | `H 18 * * *` | Full/both |
 | Shirees - Website Smoke - Readonly | `Jenkinsfile.readonly.shirees` | 22 | `H 1-23/4 * * *` | None |
+| NAFORI - Website Smoke - Full | `Jenkinsfile.full.nafori` | 30 | `H 20 * * *` | Full/both |
+| NAFORI - Website Smoke - Readonly | `Jenkinsfile.readonly.nafori` | 22 | `H 3-23/4 * * *` | None |
 
 All expose `SMOKE_VIEWPORT=both|desktop|mobile`; each binds only its own three
 credential IDs above. Lavetir Readonly alone defines source cron and optional
@@ -211,7 +218,7 @@ The plain `Jenkinsfile` is retired and fails with `LEGACY_PIPELINE_DISABLED`;
 migrate jobs to a fixed site entry above. `Jenkinsfile.smoke-integration-manual`
 remains a separate manual legacy pilot. Old pilot descriptions do not define current schedules.
 
-The six thin entries load `ci/smoke_pipeline.groovy` and delegate fixed steps to
+The eight thin entries load `ci/smoke_pipeline.groovy` and delegate fixed steps to
 `scripts/run_smoke_ci.py`: checkout → environment/dependencies → prepare → browsers
 → static → runtime contract → signed access → smoke → secret → schema → publication.
 Smoke failure is preserved while gates and post actions continue. Unix/Windows

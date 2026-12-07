@@ -20,7 +20,7 @@ from scripts.finalize_ci_run import acknowledge_publication, stage_publication
 from utils.run_context import (RunContextError, SUITE_ROOTS,
                                load_context, prepare_context)
 
-SITES = ("mondressy", "lavetir", "shirees")
+SITES = ("mondressy", "lavetir", "shirees", "nafori")
 STEPS = ("prepare", "static", "runtime", "access", "variant-diagnostic",
          "smoke", "secret", "schema", "publish", "acknowledge")
 
@@ -70,7 +70,7 @@ class Target:
                       else "scripts/run_website_smoke_readonly_v1.py")
             args = [script, "--site", self.site, "--viewport", self.viewport,
                     "--run-id", context["identity"]["run_id"], "--run-context", context["context_path"]]
-            if self.suite == "website_smoke_v1" and self.site in {"lavetir", "shirees"}:
+            if self.suite == "website_smoke_v1" and self.site in {"lavetir", "shirees", "nafori"}:
                 args.append("--traffic-inventory")
             return [args]
         if step == "secret":

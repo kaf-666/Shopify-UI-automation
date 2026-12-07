@@ -1,0 +1,295 @@
+# NAFORI storefront profile.
+#
+# NAFORI's Cloudflare only permits signed document requests from allowlisted
+# egress. Jenkins is allowlisted; the local test egress was allowlisted on
+# 2026-12-07. Without that allowlist, signed curl and signed Chromium both get
+# a Cloudflare 403 even though the signature itself is valid.
+#
+# Validation:
+#   python scripts/validate_site_config.py --site nafori
+#   python scripts/validate_site_access.py --site nafori --viewport both
+
+schema_version: 1
+site: nafori
+base_url: "https://www.nafori.com"
+
+capabilities:
+  suites:
+    website_smoke_readonly_v1: true
+    # Local validation after egress allowlist: Readonly 22/22, Full 30/30.
+    website_smoke_v1: true
+  navigation:
+    desktop: mega_menu_hover
+    mobile: drawer_accordion
+  collection:
+    product_cards: true
+    filters: false
+    sort: true
+  product:
+    color: true
+    size: true
+    custom_size: true
+
+access:
+  mode: signed_request
+  source: env
+  env:
+    Signature: NAFORI_US_SHOPIFY_SIGNATURE
+    Signature-Input: NAFORI_US_SHOPIFY_SIGNATURE_INPUT
+    Signature-Agent: NAFORI_US_SHOPIFY_SIGNATURE_AGENT
+  allowed_hosts:
+    - nafori.com
+    - www.nafori.com
+
+pages:
+  home:
+    url: /
+    selectors:
+      logo:
+        by: css
+        value: '#logo a[href="/"]:visible'
+      search:
+        desktop:
+          by: css
+          value: 'a[aria-label="Search our store"]:visible'
+        mobile:
+          # Mobile search lives inside the navigation drawer.
+          by: css
+          value: 'button[aria-label="Open navigation"]'
+      cart:
+        by: css
+        value: 'button[aria-label="Open cart"]:visible'
+
+  search:
+    url: /search
+    # The site can append tracking queries (for example _su_rec) to a root
+    # Home URL. Keep authority/path and visible Home controls strict.
+    home_query_policy: configured_root_with_home_controls
+    smoke_query: dress
+    submit_strategy: enter
+    entry_strategy:
+      desktop: direct_trigger
+      mobile: navigation_drawer
+    no_results_text: No results.
+    selectors:
+      container:
+        desktop:
+          by: css
+          value: '#slideout-search'
+        mobile:
+          by: css
+          value: '#slideout-mobile-navigation'
+      open_state:
+        desktop:
+          by: css
+          value: '#slideout-search:popover-open'
+        mobile:
+          by: css
+          value: '#slideout-mobile-navigation:popover-open'
+      input:
+        desktop:
+          by: css
+          value: '#search-slideout-input'
+        mobile:
+          by: css
+          value: '#search-mobile-navigation'
+      close:
+        desktop:
+          by: css
+          value: '#slideout-search button[aria-label="Close search"]'
+        mobile:
+          by: css
+          value: '#slideout-mobile-navigation button[aria-label="Close navigation"]'
+      predictive_results:
+        by: css
+        value: '#predictive-search-slideout, #predictive-search'
+      predictive_product:
+        by: css
+        value: '#predictive-search-slideout a[href*="/products/"], #predictive-search a[href*="/products/"]'
+      # NAFORI uses the native theme search results container, not the
+      # #skusearchgrid app container used by Shirees.
+      results_grid:
+        by: css
+        value: '#searchResultsWrapper'
+      result_card:
+        by: css
+        value: '#searchResultsWrapper .product-index'
+      result_link:
+        by: css
+        value: '#searchResultsWrapper a.titlelink'
+      # There is no dedicated no-results class. The wrapper text contains
+      # "No results. Use fewer filters or clear all"; no_results_text above
+      # prevents a positive results page from being treated as empty.
+      no_results:
+        by: css
+        value: '#searchResultsWrapper'
+
+  navigation:
+    smoke_collection:
+      name: Mother Dresses
+      path: /collections/mother-of-the-bride-dresses
+    selectors:
+      header:
+        by: css
+        value: 'header.header__wrapper'
+      desktop_menu:
+        by: css
+        value: 'header ul.gm-menu-trigger-hover'
+      desktop_menu_item:
+        by: css
+        value: 'header ul.gm-menu-trigger-hover > li.gm-item'
+      desktop_target_parent:
+        by: css
+        value: 'header ul.gm-menu-trigger-hover > li.gm-item > a[title="Wedding"]'
+      mobile_trigger:
+        by: css
+        value: 'button[aria-label="Open navigation"]'
+      mobile_drawer:
+        by: css
+        value: '#slideout-mobile-navigation'
+      mobile_drawer_open:
+        by: css
+        value: '#slideout-mobile-navigation:popover-open'
+      mobile_menu:
+        by: css
+        value: '#slideout-mobile-navigation .gm-menu-mobile'
+      mobile_menu_item:
+        by: css
+        value: '#slideout-mobile-navigation .gm-menu-mobile > li.gm-item'
+      mobile_close:
+        by: css
+        value: '#slideout-mobile-navigation button[aria-label="Close navigation"]'
+      # Must be relative to mobile_menu: NavigationPage scopes this selector
+      # under primary_menu(). A full #slideout-mobile-navigation... path would
+      # be nested twice and produce parent_count=0.
+      mobile_target_parent:
+        by: css
+        value: 'a[title="Wedding"]'
+      target_collection:
+        by: css
+        value: 'a[title="Mother Dresses"][href="/collections/mother-of-the-bride-dresses"]'
+
+  collection:
+    url: /collections/mother-of-the-bride-dresses
+    selectors:
+      product_grid:
+        by: css
+        value: '#CollectionProductGrid'
+      product_card:
+        by: css
+        value: '#CollectionProductGrid .product-index'
+      product_link:
+        by: css
+        value: 'a.titlelink'
+      product_title:
+        by: css
+        value: 'a.titlelink'
+      sort:
+        by: css
+        value: 'select#SortBy[name="sort_by"]'
+
+  product:
+    url: /products/mermaid-velvet-evening-gown-party-floor-length-high-neck-long-sleeves-with-side-split-n456932
+    color_option_control:
+      strategy: associated_label
+    size_resolver:
+      models:
+        - id: SIZE_MODEL_04
+          name: NAFORI_ASSOCIATED_LABEL_RADIO_GROUP
+          group_selector: '.shopify-size-selector[data-size-type="general_size"]'
+          option_selector: 'input[type="radio"][name="properties[Size]"]'
+          wait_option_selector: 'input[type="radio"][name="properties[Size]"]:not([value="Custom Size"])'
+          control_strategy: associated_label
+          custom_size_value: Custom Size
+      custom_measurement:
+        id: SIZE_MODEL_03
+        name: NAFORI_CUSTOM_MEASUREMENT_WIDGET
+        trigger_value: Custom Size
+        field_selector: '#custom-size-form input[type="number"]'
+        field_names:
+          - Bust
+          - Waist
+          - Hips
+          - Hollow to Floor
+          - Height
+    selectors:
+      # Size radios use a dynamic form id; the ATC form class is stable and
+      # SizeOptionResolver's form-association check passes against it.
+      purchase_area:
+        by: css
+        value: 'form.product_form.js-prod-form-submit'
+      title:
+        by: css
+        value: 'h1.product-title'
+      # Sale and non-sale products both exist; prefer the sale price when
+      # present and fall back to the regular price.
+      price:
+        by: css
+        value: '#product-price .price-item--sale[data-sale-price], #product-price .price-item--regular'
+      gallery:
+        by: css
+        value: '.js-product-gallery'
+      color:
+        by: css
+        value: '.product__variants-swatches .swatches__container'
+      add_to_cart:
+        by: css
+        value: '#addToCart'
+
+  cart:
+    url: /cart
+    selectors:
+      drawer:
+        by: css
+        value: '#slideout-ajax-cart'
+      drawer_open:
+        by: css
+        value: '#slideout-ajax-cart:popover-open'
+      cart_item:
+        by: css
+        value: '.ajax-cart__cart-item:visible'
+      item_title:
+        by: css
+        value: '.ajax-cart__title > a'
+      variant_properties:
+        by: css
+        value: '.ajax-cart__cart-variants'
+      remove:
+        by: css
+        value: 'li.ajax-cart__item-remove.js-cart-remove'
+      quantity_input:
+        by: css
+        value: '.ajax-cart__qty-input'
+      quantity_plus:
+        by: css
+        value: '.ajax-cart__qty-control--up'
+      quantity_minus:
+        by: css
+        value: '.ajax-cart__qty-control--down'
+      subtotal:
+        by: css
+        value: '#slideout-ajax-cart .ajax-cart__final-details .subtotal'
+      checkout_button:
+        by: css
+        value: '#checkout'
+
+  checkout:
+    selectors:
+      root:
+        by: css
+        value: '#checkout-main'
+      contact:
+        by: css
+        value: '#contact'
+      delivery:
+        by: css
+        value: '#deliveryAddress'
+      email:
+        by: css
+        value: '#email'
+      shipping_form:
+        by: css
+        value: '#shippingAddressForm'
+      express:
+        by: css
+        value: '#express-checkout-heading'

@@ -1,6 +1,6 @@
 # Shared production smoke CI
 
-The six formal Jenkinsfiles remain explicit entry points. They bind only their
+The eight formal Jenkinsfiles remain explicit entry points. They bind only their
 site's three Jenkins credentials, declare their suite, viewport choices, existing
 options and schedule, and expose the existing stage names. Jenkins loads the
 repository-local `ci/smoke_pipeline.groovy` after `checkout scm`; no external
@@ -11,6 +11,7 @@ Shared Library or extra Jenkins plugin is needed.
 | Mondressy | `Jenkinsfile.full` | `Jenkinsfile.readonly` | `MONDRESSY_US_SHOPIFY_` | off |
 | Lavetir | `Jenkinsfile.full.lavetir` | `Jenkinsfile.readonly.lavetir` | `LAVETIR_US_SHOPIFY_` | on |
 | Shirees | `Jenkinsfile.full.shirees` | `Jenkinsfile.readonly.shirees` | `SHIREES_US_SHOPIFY_` | on |
+| NAFORI | `Jenkinsfile.full.nafori` | `Jenkinsfile.readonly.nafori` | `NAFORI_US_SHOPIFY_` | on |
 
 The Lavetir Readonly entry retains `H H/4 * * *` and the optional
 `VARIANT_DIAGNOSTIC=false` parameter. The diagnostic still checks the mobile
@@ -20,7 +21,7 @@ configuration and scheduler settings are not changed by this refactor.
 
 `scripts/run_smoke_ci.py --step <name>` owns the common protocol. It reads
 `CI_SITE`, `CI_SUITE`, `CI_VIEWPORT` from the fixed entry, validates them against
-the three sites/two suites/three viewport choices and checks the current context
+the four sites/two suites/three viewport choices and checks the current context
 before executing any child process. Prepare also checks the configured credential
 **variable names** against the site's profile without reading credential values.
 All child commands use Python argv lists with `shell=False` on both platforms;
@@ -59,7 +60,7 @@ observed phases, relative evidence links and publication failure handling.
 `Jenkinsfile` and `Jenkinsfile.smoke-integration-manual` keep their prior
 implementations. Framework CI remains separate and does not bind storefront
 credentials. Run `python scripts/run_framework_ci.py --report-dir <new-directory>`
-for offline verification, including the 3 sites × 2 suites × 3 viewports matrix,
+for offline verification, including the 4 sites × 2 suites × 3 viewports matrix,
 literal argv handling on the current OS, exit codes, identity mismatch and real
 publication/acknowledgement behavior.
 

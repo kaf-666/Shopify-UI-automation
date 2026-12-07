@@ -72,7 +72,7 @@ CF_CHALLENGE_MARKERS = ("just a moment", "cf-challenge", "attention required")
 # Discount names can contain spaces: "CYBER MONDAY 15% OFF (-$27.74)".
 # The discount is checkout metadata, not part of the selected option value.
 _CHECKOUT_DISCOUNT_METADATA = re.compile(
-    r"\s*(?:discount\s+code\s+[^()]*?|[^\s()]*[A-Za-z][^\s()]*\s*)"
+    r"\s*(?:discount\s+code\s*[^()]*?|[^\s()]*[A-Za-z][^\s()]*\s*)"
     r"\(\s*-\s*\$[\d.,]+\s*\)",
     re.IGNORECASE,
 )
@@ -80,7 +80,15 @@ _CHECKOUT_DISCOUNT_METADATA = re.compile(
 
 def checkout_variant_matches(variant: str, color: str, size: str) -> tuple[bool, bool]:
     """Compare complete checkout option values; ambiguous text fails closed."""
-    text = normalize(_CHECKOUT_DISCOUNT_METADATA.sub(" ", normalize(variant)))
+    text = normalize(variant)
+    # Mobile checkout can concatenate adjacent text nodes without spaces:
+    # "BlackSize: US00Discount codeFIRST ORDER 10% OFF (-$19.29)".
+    # Insert boundaries only before the fixed labels, then remove discount
+    # metadata; the actual option values still have to match completely.
+    # Use the capital-S label only: a lowercase "Oversize:" is not a Size label.
+    text = re.sub(r"(?<=\S)(?=Size\s*:)", " ", text)
+    text = re.sub(r"(?<=\S)(?=discount\s+code)", " ", text, flags=re.IGNORECASE)
+    text = normalize(_CHECKOUT_DISCOUNT_METADATA.sub(" ", text))
     expected_color, expected_size = normalize(color), normalize(size)
     parts = re.split(r"\s+size\s*:\s*", text, maxsplit=1, flags=re.IGNORECASE)
     if len(parts) != 2:
@@ -94,8 +102,10 @@ def checkout_variant_matches(variant: str, color: str, size: str) -> tuple[bool,
             return False, False
         return True, bool(expected_size) and normalize(text[len(prefix):]).casefold() == expected_size.casefold()
     actual_color = re.sub(r"^color\s*:\s*", "", parts[0], flags=re.IGNORECASE)
-    return (bool(expected_color) and normalize(actual_color).casefold() == expected_color.casefold(),
-            bool(expected_size) and normalize(parts[1]).casefold() == expected_size.casefold())
+    color_ok = bool(expected_color) and normalize(actual_color).casefold() == expected_color.casefold()
+    size_ok = bool(expected_size) and normalize(parts[1]).casefold() == expected_size.casefold()
+    # Ambiguous color text must not contribute a partially trusted size.
+    return (color_ok, size_ok if color_ok else False)
 
 
 class WebsiteSmokeV1Runner:
