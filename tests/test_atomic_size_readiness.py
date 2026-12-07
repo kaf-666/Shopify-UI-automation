@@ -88,7 +88,7 @@ def test_atomic_availability_matches_business_semantics(page, strategy, markup):
     assert size.selected_value(deadline=time.monotonic()+5) == expected_selected
 
 
-@pytest.mark.parametrize('site', ['mondressy','lavetir','shirees'])
+@pytest.mark.parametrize('site', ['mondressy','lavetir','shirees','nafori'])
 def test_live_profiles_keep_form_association_and_reject_other_products(page, site):
     config = BasePage.load_site_config(site_name=site)['pages']['product']
     classes = 'my-infiniteoptions-container sizeoption shopify-size-selector'

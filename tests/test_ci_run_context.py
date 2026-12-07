@@ -104,7 +104,7 @@ def test_ineligible_record_is_archived_but_not_added_to_history(monkeypatch, tmp
     assert not (root.parent / "stability-history.jsonl").exists()
 
 
-@pytest.mark.parametrize("site", ["mondressy", "lavetir", "shirees"])
+@pytest.mark.parametrize("site", ["mondressy", "lavetir", "shirees", "nafori"])
 @pytest.mark.parametrize("suite", list(runs.SUITE_ROOTS))
 def test_publication_contains_only_this_run_and_history_requires_archive_ack(monkeypatch, tmp_path, site, suite):
     context = prepare(monkeypatch, tmp_path, site=site, suite=suite)

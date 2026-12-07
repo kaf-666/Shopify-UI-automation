@@ -99,7 +99,7 @@ absent after cleanup; per-build results/records remain authoritative.
 When changing output fields, update summary-model/link tests, run the full
 `run_framework_ci.py` gate, then verify a controlled Jenkins PASS, a business
 FAIL and a pre-smoke failure. Confirm exact SHA/run/build identity, correct
-relative links, final scan and archive-before-ACK ordering. Existing six-job
+relative links, final scan and archive-before-ACK ordering. Existing eight-job
 credentials and schedules are operational settings; verify UI before documenting
 changes. A rollback reverts the phase's summary generator, CLI/finalizer hooks
 and Jenkins error-report changes together through the required PR check. Existing

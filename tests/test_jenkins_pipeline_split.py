@@ -9,7 +9,7 @@ from utils.site_config_validator import validate_site_config
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ADAPTER = (PROJECT_ROOT / "ci/smoke_pipeline.groovy").read_text(encoding="utf-8")
 ENTRIES = [(site, suite, f"Jenkinsfile.{mode}{suffix}")
-           for site, suffix in [("mondressy", ""), ("lavetir", ".lavetir"), ("shirees", ".shirees")]
+           for site, suffix in [("mondressy", ""), ("lavetir", ".lavetir"), ("shirees", ".shirees"), ("nafori", ".nafori")]
            for mode, suite in [("readonly", "website_smoke_readonly_v1"), ("full", "website_smoke_v1")]]
 
 
@@ -63,6 +63,11 @@ def test_entry_keeps_parameters_schedule_stage_names_and_operational_options(sit
     assert "writeFile file: 'summary.html'" in text
     assert 'artifacts/ci/${env.CI_RUN_ID}/summary.html' in text
     assert "artifacts/**" not in text and "output/**" not in text
+
+
+def test_adapter_accepts_every_fixed_site():
+    assert "['mondressy', 'lavetir', 'shirees', 'nafori']" in ADAPTER
+    assert "/mondressy|lavetir|shirees|nafori/" in ADAPTER
 
 
 def test_adapter_preserves_smoke_failure_status_and_archive_before_acknowledgement():

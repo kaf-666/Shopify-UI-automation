@@ -15,6 +15,8 @@ from tests.website_smoke_v1_cases import checkout_variant_matches
     ("Pink", "Pink", "2", (False, False)),
     ("Black Size: 2 Discount code MON10 (-$15.99)", "Black", "2", (True, True)),
     ("BlackSize: 2 Discount code MON10 (-$15.99)", "Black", "2", (True, True)),
+    ("BlackSize: US00Discount codeFIRST ORDER 10% OFF (-$19.29)",
+     "Black", "US00", (True, True)),
     ("Black Size: 2 MON10 (-$15.99)", "Black", "2", (True, True)),
     ("Black Size: 2 Discount code (-$15.99)", "Black", "2", (True, True)),
     ("Aqua Blue Size: US0 Discount code CYBER MONDAY 15% OFF (-$27.00)",
