@@ -51,7 +51,7 @@ title: Just a moment...
 
 ### 2.2 凭证实测（2026-12-07，allowlist 前）
 
-已从 `C:\Users\33797\.shopify-monitor\nafori-secrets.ps1` 加载 `NAFORI_US_SHOPIFY_*` 凭证：三件套完整，过期时间为 **2027-01-13T07:30:55Z**。当时没有解决页面访问，暴露出关键的边缘策略冲突：
+已从本地凭证文件加载 `NAFORI_US_SHOPIFY_*` 凭证：三件套完整，过期时间为 **2027-01-13T07:30:55Z**。当时没有解决页面访问，暴露出关键的边缘策略冲突：
 
 | 请求 | 结果 |
 | --- | --- |
@@ -145,6 +145,18 @@ Proxy: direct mode
 一条代码修复：NAFORI 的 mobile checkout 会把相邻文本节点拼成 `BlackSize: US00Discount code...`，没有空格。`checkout_variant_matches()` 现在只在固定的 `Size:` / `Discount code` 标签前补边界，并在颜色不匹配时 fail closed；`tests/test_checkout_variant_matching.py` 已补用例，19 个用例通过。Desktop checkout 不再需要特殊处理。
 
 结论：**访问层已解决；Readonly/Full 本地均全绿。** CI/Jenkins 出口必须继续保持在 NAFORI Cloudflare allowlist 中，否则会重新回到 403。
+
+### 2.6 Jenkins 首跑（feature branch）
+
+在 `feat/nafori-ci-onboarding` 上创建并运行了两个固定任务：
+
+| 任务 | 结果 |
+| --- | --- |
+| `NAFORI - Website Smoke - Readonly` #2 | **SUCCESS，22/22**；CI publication ACKNOWLEDGED |
+| `NAFORI - Website Smoke - Full` #2 | **SUCCESS，30/30**；12 个文件扫描，CI publication ACKNOWLEDGED |
+| `Framework - Offline Regression` PR #36 | pytest 1389 passed / 2 skipped；其余 gate 继续运行 |
+
+Readonly/Full 的 Jenkins 控制台都显示 `Site: nafori`、`Credentials: loaded`、`Expires: 2027-01-13T07:30:55+00:00`，并完成 signed access 检查。合并后需把两个 job 的 Branch Specifier 从 feature branch 切回 `*/main`。
 
 ## 3. 页面与选择器
 
@@ -350,7 +362,7 @@ Desktop 的失败点不是选择器：
    - Jenkins credentials 绑定 `NAFORI_US_SHOPIFY_SIGNATURE`、`NAFORI_US_SHOPIFY_SIGNATURE_INPUT`、`NAFORI_US_SHOPIFY_SIGNATURE_AGENT`；
    - 已更新 `test_nafori_config.py`、`test_jenkins_pipeline_split.py`、`test_ci_run_context.py` 等站点参数化；
    - 已更新 README 的站点/凭据/Jenkins 表。
-3. **Jenkins 首跑**：NAFORI Readonly/Full 任务已创建，先在 feature branch `feat/nafori-ci-onboarding` 验证；合并后把 job 的 Branch Specifier 改为 `*/main` 并保留 schedule。Full 首轮带 `--traffic-inventory`。
+3. **Jenkins 首跑**：已创建 `NAFORI - Website Smoke - Readonly` / `NAFORI - Website Smoke - Full`，先在 feature branch `feat/nafori-ci-onboarding` 验证；合并后把 job 的 Branch Specifier 改为 `*/main` 并保留 schedule。Full 首轮带 `--traffic-inventory`。
 4. **稳定性基线**：至少保留一次完整 Readonly/both 和两次连续 Full/both 作为候选基线；正式稳定性历史仍按项目现有规则记录。
 
 ## 8. 结论
