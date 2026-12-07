@@ -2,7 +2,7 @@
 
 - 调研日期：2026-12-04
 - 目标站点：<https://www.nafori.com/>
-- 调研范围：只读 DOM / 页面能力 / 访问策略 / 本地试跑；未接入 CI。
+- 调研范围：只读 DOM / 页面能力 / 访问策略 / 本地试跑 / CI 接入。CI 代码在 PR #36；NAFORI 的 Jenkins Readonly/Full 任务已创建，先在 feature branch 验证，合并后切回 `*/main`。
 - 结论：**NAFORI 可接入。当前出口加入 NAFORI Cloudflare allowlist 后，Readonly both 22/22 PASS、Full both 30/30 PASS（两次连续 Full 通过，0 unexpected/high-risk mutation）。唯一代码修复是 mobile checkout 变体文本拼接解析。CI/Jenkins 出口必须保持在 allowlist 中。**
 
 ## 1. 站点概况
@@ -344,13 +344,13 @@ Desktop 的失败点不是选择器：
 当前本地已验证 Readonly/Full 全绿，后续按 CI 接入推进：
 
 1. **保持出口 allowlist**：本地测试出口已加白；Jenkins/CI 固定出口必须保持在同一 allowlist 中，否则 signed 请求会回到 403。
-2. **CI 站点配置**：
-   - `scripts/run_smoke_ci.py` 的 `SITES` 增加 `nafori`；
-   - 增加 `Jenkinsfile.full.nafori` / `Jenkinsfile.readonly.nafori`；
+2. **CI 站点配置（已完成，PR #36）**：
+   - `scripts/run_smoke_ci.py` 的 `SITES` 已增加 `nafori`；
+   - 已增加 `Jenkinsfile.full.nafori` / `Jenkinsfile.readonly.nafori`；
    - Jenkins credentials 绑定 `NAFORI_US_SHOPIFY_SIGNATURE`、`NAFORI_US_SHOPIFY_SIGNATURE_INPUT`、`NAFORI_US_SHOPIFY_SIGNATURE_AGENT`；
-   - 更新 `test_nafori_config.py`、`test_jenkins_pipeline_split.py`、`test_ci_run_context.py` 等站点参数化；
-   - 更新 README 的站点/凭据/Jenkins 表。
-3. **Jenkins 首跑**：先 Readonly both，再 Full both；确认 Jenkins 出口下 signed 页面访问和 checkout 都稳定。Full 建议带 `--traffic-inventory` 做首轮观察。
+   - 已更新 `test_nafori_config.py`、`test_jenkins_pipeline_split.py`、`test_ci_run_context.py` 等站点参数化；
+   - 已更新 README 的站点/凭据/Jenkins 表。
+3. **Jenkins 首跑**：NAFORI Readonly/Full 任务已创建，先在 feature branch `feat/nafori-ci-onboarding` 验证；合并后把 job 的 Branch Specifier 改为 `*/main` 并保留 schedule。Full 首轮带 `--traffic-inventory`。
 4. **稳定性基线**：至少保留一次完整 Readonly/both 和两次连续 Full/both 作为候选基线；正式稳定性历史仍按项目现有规则记录。
 
 ## 8. 结论
