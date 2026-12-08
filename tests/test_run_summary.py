@@ -40,7 +40,10 @@ def test_ci_summary_is_frozen_current_run_and_all_links_resolve(monkeypatch, tmp
     model = json.loads((target / 'summary.json').read_text(encoding="utf-8"))
     assert model['identity'] == context['identity']
     assert model['result_validity'] == 'VALIDATED_CURRENT_RUN'
-    assert model['counts']['total'] == (30 if suite == 'website_smoke_v1' else 22)
+    from utils.smoke_case_contract import READONLY_CASE_IDS, WEBSITE_CASE_IDS
+    assert model['counts']['total'] == (
+        len(WEBSITE_CASE_IDS) * 2 if suite == 'website_smoke_v1' else len(READONLY_CASE_IDS) * 2
+    )
     assert model['gates'] == {'schema': 'PASS', 'secret': 'PASS'}
     assert model['phase'] == 'PRE_ARCHIVE'
     assert model['publication'] == 'FINAL_SCAN_AND_ARCHIVE_REQUIRED'

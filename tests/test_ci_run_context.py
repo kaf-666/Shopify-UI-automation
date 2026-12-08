@@ -120,7 +120,10 @@ def test_publication_contains_only_this_run_and_history_requires_archive_ack(mon
     assert set(manifest["files"]) == {p.relative_to(snapshot).as_posix() for p in snapshot.rglob("*") if p.is_file()}
     assert all("old-run" not in name for name in manifest["files"])
     copied = json.loads((snapshot / context["identity"]["run_id"] / "results.json").read_text())
-    assert copied["summary"]["total"] == (30 if suite == "website_smoke_v1" else 22)
+    from utils.smoke_case_contract import READONLY_CASE_IDS, WEBSITE_CASE_IDS
+    assert copied["summary"]["total"] == (
+        len(WEBSITE_CASE_IDS) * 2 if suite == "website_smoke_v1" else len(READONLY_CASE_IDS) * 2
+    )
     history = root.parent / "stability-history.jsonl"
     assert not history.exists()
     assert acknowledge(context) == 0

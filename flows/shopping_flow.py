@@ -11,6 +11,7 @@ ShoppingFlow.run()（完整链入口）与 Smoke Cases 调用同一批步骤方�
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 import re
 from typing import Mapping, Optional
 from urllib.parse import parse_qs, urlsplit
@@ -106,10 +107,40 @@ def product_match_basis(
 
 
 def sanitized_cart_line(item: object) -> dict:
-    """仅保留购物车行身份与数量字段，避免商品/客户数据进入产物。"""
+    """仅保留购物车行身份、数量与价格字段，避免客户数据进入产物。"""
     if not isinstance(item, dict):
         return {}
-    return {key: item.get(key) for key in ("key", "variant_id", "quantity")}
+    return {
+        key: item.get(key)
+        for key in (
+            "key", "variant_id", "quantity", "product_title", "variant_title",
+            "handle", "url", "price", "final_price", "line_price",
+            "final_line_price",
+        )
+    }
+
+
+def parse_money(text) -> Optional[Decimal]:
+    """Parse a displayed or API money value without guessing ambiguous formats."""
+    if text is None:
+        return None
+    raw = str(text).strip()
+    if not raw:
+        return None
+    match = re.search(r"-?\d[\d,]*(?:\.\d+)?", raw)
+    if not match:
+        return None
+    value = match.group(0).replace(",", "")
+    try:
+        return Decimal(value)
+    except InvalidOperation:
+        return None
+
+
+def cents_to_money(value) -> Optional[Decimal]:
+    if type(value) is not int:
+        return None
+    return (Decimal(value) / Decimal(100)).quantize(Decimal("0.01"))
 
 
 class ShoppingFlow:
@@ -227,6 +258,42 @@ class ShoppingFlow:
             )
         return str(qty)
 
+    def cart_state_line(self, index: int = 0) -> dict:
+        """Read one backend cart line, including its safe price fields."""
+        try:
+            data = self._cart_json()
+        except FlowError as exc:
+            raise FlowError(
+                exc.category,
+                f"/cart.js read failed: {exc}",
+            ) from exc
+        items = data.get("items") or []
+        if index >= len(items):
+            raise FlowError(
+                "CART_STATE_VERIFICATION_UNAVAILABLE",
+                f"cart line index {index} missing (items={len(items)})",
+            )
+        return sanitized_cart_line(items[index])
+
+    def cart_state_lines(self) -> list[dict]:
+        """Read all backend cart lines as safe, price-bearing dicts."""
+        try:
+            data = self._cart_json()
+        except FlowError as exc:
+            raise FlowError(
+                exc.category,
+                f"/cart.js read failed: {exc}",
+            ) from exc
+        return [sanitized_cart_line(item) for item in (data.get("items") or [])]
+
+    def cart_subtotal(self) -> Optional[Decimal]:
+        """Return the backend item subtotal as a decimal amount."""
+        data = self._cart_json()
+        value = data.get("items_subtotal_price")
+        if type(value) is not int:
+            value = data.get("total_price")
+        return cents_to_money(value)
+
     def _safe_open(self, page_obj) -> None:
         try:
             page_obj.open()
@@ -312,13 +379,14 @@ class ShoppingFlow:
         self.state["size"] = size
         return size
 
-    def capture_pdp_state(self, *, title=None) -> dict:
-        """记录加购前的 PDP 状态（标题与 URL）。"""
+    def capture_pdp_state(self, *, title=None, price=None) -> dict:
+        """记录加购前的 PDP 状态（标题、价格与 URL）。"""
         prod = self.state["prod"]
         state = {
             "pdp_title": title if title is not None else prod.get_title(),
             "pdp_url": self.page.url,
             "pdp_path": urlsplit(self.page.url).path,
+            "pdp_price": price,
         }
         self.state.update(state)
         return state

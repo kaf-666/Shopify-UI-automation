@@ -33,7 +33,7 @@ from utils.screenshots import capture_case_failure
 from utils.full_cleanup_contract import uses_v3, validate_progress, validate_operations
 from utils.run_context import load_context, validate_context_results, identity_valid
 from utils.mutation_fingerprint import sanitize_pathname
-from utils.smoke_case_contract import READONLY_CASE_IDS, WEBSITE_CASE_IDS
+from utils.smoke_case_contract import READONLY_CASE_IDS, WEBSITE_CASE_IDS, website_case_ids
 from utils.errors import contains_sensitive_binding
 
 ARTIFACT_ROOTS = {
@@ -452,7 +452,8 @@ def _validate_api_cleanup(value):
 
 
 def _validate_cleanup_audit(run_dir: Path, viewport: object, value: dict, *,
-                            viewport_data=None, fatal=None, overall=None) -> bool:
+                            viewport_data=None, fatal=None, overall=None,
+                            case_ids=None) -> bool:
     """Validate the opt-in Full cleanup extension; old reports stay compatible."""
     vp = viewport_data or {}
     mutation = vp.get("mutation_summary")
@@ -461,7 +462,7 @@ def _validate_cleanup_audit(run_dir: Path, viewport: object, value: dict, *,
         return check(not v3, "CLEANUP_AUDIT_CONSISTENCY_ERROR")
     if v3:
         if not (validate_progress(value, vp, vp.get("cases", []), vp.get("partial", False),
-                                  fatal, overall, WEBSITE_CASE_IDS)
+                                  fatal, overall, case_ids or WEBSITE_CASE_IDS)
                 and validate_operations(value, mutation, viewport)):
             return check(False, "CLEANUP_AUDIT_CONSISTENCY_ERROR")
     from utils.cart_cleanup import SAFE_CLEANUP_ERRORS, cleanup_report
@@ -578,6 +579,18 @@ def validate_json(run_dir: Path, suite: str) -> bool:
 
     expected_ids = SUITE_CASE_IDS[suite]
     viewports = data.get("viewports", [])
+    if suite == "website_smoke_v1" and viewports:
+        case_ids = [
+            str(case.get("case_id") or "")
+            for viewport in viewports for case in (viewport.get("cases") or [])
+        ]
+        if any("-P2-" in case_id for case_id in case_ids):
+            slots = (1, 2, 3)
+        elif any("-P3-" in case_id for case_id in case_ids):
+            slots = (1, 3)
+        else:
+            slots = (1, 2, 3)
+        expected_ids = website_case_ids(slots)
     allowed_viewport_counts = (0, 1, 2) if fatal is not None else (1, 2)
     ok_all = check(len(viewports) in allowed_viewport_counts, "viewports count", str(len(viewports))) and ok_all
     if suite in ("website_smoke_v1", "website_smoke_readonly_v1"):
@@ -596,8 +609,11 @@ def validate_json(run_dir: Path, suite: str) -> bool:
             if isinstance(value, dict):
                 ok_all = check(value.get("status") in VALID_BASE_STATUSES, f"{vp_name} {base_name} status") and ok_all
                 if suite == "website_smoke_v1" and base_name == "cleanup":
-                    ok_all = _validate_cleanup_audit(run_dir, vp_name, value, viewport_data=vp,
-                                                     fatal=fatal, overall=data.get("overall_status")) and ok_all
+                    ok_all = _validate_cleanup_audit(
+                        run_dir, vp_name, value, viewport_data=vp,
+                        fatal=fatal, overall=data.get("overall_status"),
+                        case_ids=expected_ids,
+                    ) and ok_all
 
         cases = vp.get("cases", [])
         partial = vp.get("partial", False)

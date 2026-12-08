@@ -4,7 +4,7 @@
 Direct / Search / Browse 各自从自己的入口开始，只读取页面能力，
 不触碰购物车或 Checkout。
 
-固定契约：11 Cases / viewport。
+固定契约：11 Cases / viewport（Direct 1 个商品，保持原始只读范围）。
 """
 
 from __future__ import annotations
@@ -21,7 +21,11 @@ from pages.navigation import NavigationPage
 from pages.product_page import ProductPage, PurchaseAreaReadinessError
 from pages.search_page import SearchPage, SearchResultNavigationError
 from utils.result import CaseResult, iso_now
-from utils.smoke_case_contract import READONLY_CASE_IDS
+from utils.smoke_case_contract import (
+    READONLY_CASE_IDS,
+    READONLY_DIRECT_CASE_IDS,
+    READONLY_DIRECT_PRODUCT_COUNT,
+)
 from utils.readonly_mutation_guard import ReadonlyMutationGuard
 from utils.screenshots import capture_case_failure
 from utils.search_url_diagnostics import (
@@ -35,11 +39,24 @@ STATUS_BLOCKED = "BLOCKED"
 
 CF_CHALLENGE_MARKERS = ("just a moment", "cf-challenge", "attention required")
 
+READONLY_DIRECT_IDS = tuple(
+    case_id for product_ids in READONLY_DIRECT_CASE_IDS for case_id in product_ids
+)
 READONLY_JOURNEY_CASES = {
-    "direct": READONLY_CASE_IDS[0:2],
-    "search": READONLY_CASE_IDS[2:6],
-    "browse": READONLY_CASE_IDS[6:11],
+    "direct": READONLY_DIRECT_IDS,
+    "search": READONLY_CASE_IDS[len(READONLY_DIRECT_IDS):len(READONLY_DIRECT_IDS) + 4],
+    "browse": READONLY_CASE_IDS[len(READONLY_DIRECT_IDS) + 4:],
 }
+
+
+def direct_product_urls(site_config: dict) -> list[str]:
+    """Return the fixed Direct product samples, falling back to the legacy key."""
+    product = ((site_config or {}).get("pages") or {}).get("product") or {}
+    raw = product.get("direct_urls")
+    if isinstance(raw, (list, tuple)) and raw:
+        return [str(item) for item in raw]
+    single = str(product.get("url") or "").strip()
+    return [single] if single else []
 
 
 class WebsiteSmokeReadonlyV1Runner:
@@ -68,21 +85,31 @@ class WebsiteSmokeReadonlyV1Runner:
         if self.mutation_guard is not None:
             self.mutation_guard.set_scope(self.viewport, "runtime", None)
 
+        self.direct_urls = direct_product_urls(site_config)
+        if len(self.direct_urls) != READONLY_DIRECT_PRODUCT_COUNT:
+            raise ValueError(
+                "direct_urls must contain exactly one Readonly product URL "
+                f"(found {len(self.direct_urls)})"
+            )
+
         # Dict insertion order is the public execution order of this contract.
-        self._cases: Dict[str, tuple] = {
-            # ------------------------------------------------------- Direct
-            "RSMOKE-DIRECT-01": (
-                "Direct PDP Landing",
+        self._cases: Dict[str, tuple] = {}
+        for index, (landing, variant) in enumerate(READONLY_DIRECT_CASE_IDS):
+            label = f"P{index + 1}"
+            self._cases[landing] = (
+                f"Direct PDP Landing [{label}]",
                 [],
                 "direct",
-                self._c_direct01,
-            ),
-            "RSMOKE-DIRECT-02": (
-                "Direct PDP Variant + ATC Available",
-                ["RSMOKE-DIRECT-01"],
+                lambda idx=index: self._c_direct01(idx),
+            )
+            self._cases[variant] = (
+                f"Direct PDP Variant + ATC Available [{label}]",
+                [landing],
                 "direct",
-                self._c_direct02,
-            ),
+                lambda idx=index: self._c_direct02(idx),
+            )
+
+        self._cases.update({
             # ------------------------------------------------------- Search
             "RSMOKE-SEARCH-01": (
                 "Search Entry Available",
@@ -139,7 +166,7 @@ class WebsiteSmokeReadonlyV1Runner:
                 "browse",
                 self._c_pdp02,
             ),
-        }
+        })
 
     # ---------------------------------------------------------------- helpers
     def _cf_detected(self) -> bool:
@@ -355,12 +382,15 @@ class WebsiteSmokeReadonlyV1Runner:
         return color, size
 
     # ------------------------------------------------------------ Journey Direct
-    def _c_direct01(self) -> str:
-        """Direct PDP Landing：直达商品页并验证购买区已就绪。"""
+    def _c_direct01(self, index: int) -> str:
+        """Direct PDP Landing：固定商品样本直达并验证购买区已就绪。"""
         prod = ProductPage(self.page, self.site_config, self.viewport)
-        self.state["direct_prod"] = prod
+        self.state[f"direct_{index}_prod"] = prod
         try:
-            prod.open()
+            if getattr(self, "direct_urls", None):
+                prod.open_url(self.direct_urls[index])
+            else:
+                prod.open()
         except Exception as exc:
             if self._cf_detected():
                 raise FlowError(
@@ -374,24 +404,26 @@ class WebsiteSmokeReadonlyV1Runner:
         title, price, colors, sizes = self._purchase_area_ready(
             prod, "DIRECT_PDP_PURCHASE_AREA_NOT_AVAILABLE"
         )
-        self.state["direct_title"] = title
+        self.state[f"direct_{index}_title"] = title
         return (
-            f"entry_mode=DIRECT product_path={path} title={title[:40]!r} price={price} "
-            f"color_options={colors} size_options={sizes} atc_available=True"
+            f"entry_mode=DIRECT product_sample={index + 1} product_path={path} "
+            f"title={title[:40]!r} price={price} color_options={colors} "
+            f"size_options={sizes} atc_available=True"
         )
 
-    def _c_direct02(self) -> str:
+    def _c_direct02(self, index: int) -> str:
         """Direct PDP Variant + ATC Available：选择合法变体并读取 ATC 状态。"""
-        prod = self.state["direct_prod"]
+        prod = self.state[f"direct_{index}_prod"]
         _title, _price, colors, sizes = self._purchase_area_ready(
             prod, "DIRECT_PDP_PURCHASE_AREA_NOT_AVAILABLE"
         )
         color, size = self._select_legal_variant(
             prod, "DIRECT_PDP_VARIANT_NOT_AVAILABLE"
         )
-        self.state["direct_variant"] = {"color": color, "size": size}
+        self.state[f"direct_{index}_variant"] = {"color": color, "size": size}
         return (
-            f"color={color} size={size} color_options={colors} size_options={sizes} "
+            f"product_sample={index + 1} color={color} size={size} "
+            f"color_options={colors} size_options={sizes} "
             "purchase_area_ready=True atc_visible=True atc_enabled=True"
         )
 

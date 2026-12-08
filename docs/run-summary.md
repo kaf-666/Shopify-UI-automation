@@ -78,6 +78,8 @@ correctly have READY, ACK and schema/scan PASS while the build remains FAILURE.
 | Color click intercepted / outside viewport | Mondressy colors use associated labels: its semantic radios have clipped 1px boxes. A hidden configured label remains unavailable; readiness and selection must not fall back to that radio. |
 | `NAVIGATION_COLLECTION_FAILURE` on mobile | Inspect `attempt_log`: parent state before/after, CLICK versus WAIT_OPEN/WAIT_UNKNOWN, click/wait exception type and elapsed milliseconds. OPEN parents are observed without toggling again; only confirmed CLOSED state authorizes another click. Unknown state permits one initial click. A still-hidden target remains FAIL after four observation windows. Raw exception payloads are excluded. |
 | `READONLY_MUTATION_VIOLATION` | Mutation guard method/path and owning case; Readonly must not write or clean the cart. |
+| `*_PRICE_MISMATCH` / `*_SUBTOTAL_MISMATCH` | First compare the displayed PDP price with the backend cart pre-discount `price`; then compare cart `final_price`/`final_line_price` and subtotal with checkout. A mismatch is a business FAIL; automatic discounts are reported separately and do not count as a mismatch. |
+| `MULTI_CART_*` | Inspect the two backend lines, drawer rows, `/cart/change.js` response and remaining subtotal. A removal that leaves the wrong product or subtotal is a FAIL, not a cleanup warning. |
 | Cleanup / mutation audit FAIL | Full audit JSON, final empty-cart verification and unexpected/high-risk counts; do not infer success from case counts alone. |
 | `SCREENSHOT_CAPTURE_FAILED` / missing evidence | Treat the capture failure separately; use the diagnostic and current console. Missing required evidence can reject schema/publication. |
 

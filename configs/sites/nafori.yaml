@@ -190,6 +190,33 @@ pages:
 
   product:
     url: /products/mermaid-velvet-evening-gown-party-floor-length-high-neck-long-sleeves-with-side-split-n456932
+    # Direct smoke samples three fixed PDPs. Keep ``url`` as the first entry
+    # for legacy tools that still read the single-product key.
+    direct_urls:
+      - /products/mermaid-velvet-evening-gown-party-floor-length-high-neck-long-sleeves-with-side-split-n456932
+    # Full samples: P1 plus the native Color/Size variant sample. No verified
+    # plugin-color sample was found, so P2 is intentionally omitted.
+    full_samples:
+      - slot: 1
+        url: /products/mermaid-velvet-evening-gown-party-floor-length-high-neck-long-sleeves-with-side-split-n456932
+        option_model: color_variant_size_plugin
+      - slot: 3
+        url: /products/sheath-column-scoop-chiffon-wedding-guest-dresses-with-split-side-n31245w
+        option_model: color_size_variant
+        option_profile: native_color_size
+    option_profiles:
+      native_color_size:
+        purchase_area_selector: "form.product_form:not(.js-prod-form-submit)"
+        color_selector: '.swatches__container[data-option-name="color"]'
+        color_option_selector: 'input[type="radio"][name="color"]'
+        color_control_strategy: associated_label
+        size_model:
+          id: NAFORI_NATIVE_COLOR_SIZE
+          name: NAFORI_NATIVE_COLOR_SIZE
+          group_selector: '.swatches__container[data-option-name="size"]'
+          option_selector: 'input[type="radio"][name="size"]'
+          wait_option_selector: 'input[type="radio"][name="size"]'
+          control_strategy: associated_label
     color_option_control:
       strategy: associated_label
     size_resolver:

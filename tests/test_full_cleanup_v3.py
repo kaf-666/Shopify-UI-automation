@@ -7,7 +7,7 @@ import pytest
 from flows.shopping_flow import ShoppingFlow
 from scripts.validate_result_schema import validate_json
 from tests.test_full_cleanup_v2 import run_cli
-from tests.test_full_cart_cleanup import BASE, SECRET, FakeAPI, cart
+from tests.test_full_cart_cleanup import BASE, SECRET, FakeAPI, cart, offline_site_config
 from tests.website_smoke_v1_cases import WebsiteSmokeV1Runner
 from utils.cart_cleanup import cleanup_cart_session
 
@@ -72,7 +72,7 @@ def test_real_early_partial_report(monkeypatch, tmp_path, capsys, direct, both, 
         assert vp["cases"][0]["status"] == "PASS"
     if both:
         assert data["viewports"][0]["status"] == "PASS"
-        assert len(data["viewports"][0]["cases"]) == 15
+        assert len(data["viewports"][0]["cases"]) == 22
         assert len(sessions) == len(closed) == 2
     audit = path.parent / vp["cleanup"]["audit_path"]
     assert audit.is_file() and json.loads(audit.read_text())["journeys"] == vp["cleanup"]["journeys"]

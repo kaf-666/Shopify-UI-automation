@@ -165,6 +165,41 @@ pages:
 
   product:
     url: /products/a-line-princess-v-neck-floor-length-mother-of-the-bride-groom-dresses-with-ruffles-ruched-waist-shi22501284
+    # Direct smoke samples three fixed PDPs. Keep ``url`` as the first entry
+    # for legacy tools that still read the single-product key.
+    direct_urls:
+      - /products/a-line-princess-v-neck-floor-length-mother-of-the-bride-groom-dresses-with-ruffles-ruched-waist-shi22501284
+    # Full samples cover all three option models. Readonly keeps the original
+    # direct_urls list and is intentionally not expanded.
+    full_samples:
+      - slot: 1
+        url: /products/a-line-princess-v-neck-floor-length-mother-of-the-bride-groom-dresses-with-ruffles-ruched-waist-shi22501284
+        option_model: color_variant_size_plugin
+      - slot: 2
+        url: /products/a-line-princess-one-shoulder-crinkle-chiffon-maxi-mother-of-the-bride-groom-dresses-with-ruched-bodice-ruffles-shi22502035
+        option_model: color_size_plugin
+        option_profile: plugin_color
+      - slot: 3
+        url: /products/sheath-column-v-neck-beaded-embroidery-crinkle-chiffon-floor-length-prom-dresses-with-ruched-waist-side-sash-high-slit-shiq033
+        option_model: color_size_variant
+        option_profile: native_color_size
+    option_profiles:
+      plugin_color:
+        color_selector: ".shopify-color-selector"
+        color_option_selector: 'input[type="radio"][name="properties[Color]"]'
+        color_control_strategy: associated_label
+      native_color_size:
+        purchase_area_selector: "form.product_form:not(.js-prod-form-submit)"
+        color_selector: '.swatches__container[data-option-name="color"]'
+        color_option_selector: 'input[type="radio"][name="color"]'
+        color_control_strategy: associated_label
+        size_model:
+          id: SHIREES_NATIVE_COLOR_SIZE
+          name: SHIREES_NATIVE_COLOR_SIZE
+          group_selector: '.swatches__container[data-option-name="size"]'
+          option_selector: 'input[type="radio"][name="size"]'
+          wait_option_selector: 'input[type="radio"][name="size"]'
+          control_strategy: associated_label
     color_option_control:
       strategy: associated_label
     size_resolver:
@@ -184,7 +219,7 @@ pages:
         value: 'h1.product-title'
       price:
         by: css
-        value: '.product__section-content .price-item--sale[data-sale-price]'
+        value: '.product__section-content .price-item--sale[data-sale-price], .product__section-content .price__regular .price-item--regular[data-regular-price]'
       gallery:
         by: css
         value: '.js-product-gallery'

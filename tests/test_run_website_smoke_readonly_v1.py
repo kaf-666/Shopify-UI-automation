@@ -30,6 +30,17 @@ class _FakeRoute:
         self.aborted = True
 
 
+def _site_config() -> dict:
+    return {
+        "base_url": "https://mondressy.com",
+        "pages": {
+            "product": {
+                "direct_urls": ["/products/sample-one"]
+            }
+        },
+    }
+
+
 def _pass_results():
     now = iso_now()
     return [
@@ -42,7 +53,7 @@ def test_runner_keeps_runtime_context_for_finalization() -> None:
     context = SimpleNamespace(route=lambda *_args: None, unroute=lambda *_args: None)
     runner = WebsiteSmokeReadonlyV1Runner(
         SimpleNamespace(page=object(), context=context),
-        {},
+        _site_config(),
         "desktop",
         mutation_guard=ReadonlyMutationGuard(),
     )
@@ -54,7 +65,7 @@ def test_case_pass_is_overridden_by_mutation_violation() -> None:
     guard = ReadonlyMutationGuard()
     runner = WebsiteSmokeReadonlyV1Runner(
         SimpleNamespace(page=object()),
-        {},
+        _site_config(),
         "desktop",
         mutation_guard=guard,
     )

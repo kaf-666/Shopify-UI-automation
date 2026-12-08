@@ -106,7 +106,10 @@ def test_dispatcher_publication_keeps_only_current_run_and_acknowledges_after_ar
     assert manifest["identity"] == context["identity"]
     assert manifest["schema_gate"] == manifest["secret_gate"] == "PASS"
     result = json.loads((publish_root / context["identity"]["run_id"] / "results.json").read_text())
-    assert result["summary"]["total"] == (30 if suite == "website_smoke_v1" else 22)
+    from utils.smoke_case_contract import READONLY_CASE_IDS, WEBSITE_CASE_IDS
+    assert result["summary"]["total"] == (
+        len(WEBSITE_CASE_IDS) * 2 if suite == "website_smoke_v1" else len(READONLY_CASE_IDS) * 2
+    )
     assert (result["overall_status"] == "FAIL") == business_failure
     history = root.parent / "stability-history.jsonl"
     assert not history.exists()

@@ -117,8 +117,15 @@ class BasePage:
 
     # -------------------------------------------------------------------- 打开
     def open(self, ready_selector: Optional[str] = None) -> None:
+        self.open_url(self.page_url(), ready_selector=ready_selector)
+
+    def open_url(self, url: str, ready_selector: Optional[str] = None) -> None:
+        """Open an explicit URL while keeping the configured page selectors."""
+        target = url if str(url).startswith(("http://", "https://")) else (
+            self.base_url() + str(url)
+        )
         run_navigation(self.page, lambda: self.page.goto(
-            self.page_url(), wait_until="domcontentloaded", timeout=PAGE_NAV_TIMEOUT_MS
+            target, wait_until="domcontentloaded", timeout=PAGE_NAV_TIMEOUT_MS
         ))
         if ready_selector:
             self.wait_visible(ready_selector)

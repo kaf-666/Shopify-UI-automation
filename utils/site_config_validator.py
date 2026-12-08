@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from utils.config import SITE_NAME_RE, load_yaml_mapping, resolve_url, site_config_path
 from utils.errors import CliConfigError
+from utils.smoke_case_contract import READONLY_DIRECT_PRODUCT_COUNT
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -219,6 +220,31 @@ def _require_selectors(page: Mapping[str, Any], page_name: str, names: tuple[str
             _fail("MISSING_CAPABILITY_REQUIREMENT", f"missing selector: pages.{page_name}.selectors.{name}")
 
 
+def _validate_direct_urls(product: Mapping[str, Any]) -> None:
+    """Validate the optional fixed Direct product samples without live requests."""
+    raw = product.get("direct_urls")
+    if raw is None:
+        return
+    if not isinstance(raw, (list, tuple)) or not raw:
+        _fail("INVALID_SITE_CONFIG", "pages.product.direct_urls must be a non-empty list")
+    normalized: list[str] = []
+    for entry in raw:
+        value = str(entry or "").strip()
+        if not value or not value.startswith(("/", "http://", "https://")):
+            _fail(
+                "INVALID_SITE_CONFIG",
+                "pages.product.direct_urls entries must be absolute URLs or root-relative paths",
+            )
+        if value in normalized:
+            _fail("INVALID_SITE_CONFIG", "pages.product.direct_urls contains duplicates")
+        normalized.append(value)
+    if len(normalized) != READONLY_DIRECT_PRODUCT_COUNT:
+        _fail(
+            "INVALID_SITE_CONFIG",
+            "pages.product.direct_urls must contain exactly one Readonly sample",
+        )
+
+
 def _validate_all_selector_groups(config: Mapping[str, Any]) -> None:
     pages = _as_mapping(config.get("pages"), "pages")
     for page_name, raw_page in pages.items():
@@ -331,6 +357,7 @@ def _validate_readonly_requirements(config: Mapping[str, Any], groups: Mapping[s
 
     product = _page(config, "product")
     _require_page_url(product, "product")
+    _validate_direct_urls(product)
     if "variant_sync" in product:
         sync = _as_mapping(product["variant_sync"], "product.variant_sync")
         for field in ("root_selector", "variants_selector", "select_selector", "color_label_selector"):
@@ -364,8 +391,39 @@ def _validate_readonly_requirements(config: Mapping[str, Any], groups: Mapping[s
                 )
 
 
+def _validate_full_samples(product: Mapping[str, Any]) -> None:
+    raw = product.get("full_samples")
+    if raw is None:
+        return
+    if not isinstance(raw, (list, tuple)) or not 2 <= len(raw) <= 3:
+        _fail("INVALID_SITE_CONFIG", "pages.product.full_samples must contain 2 or 3 samples")
+    profiles = product.get("option_profiles") or {}
+    if profiles is not None and not isinstance(profiles, Mapping):
+        _fail("INVALID_SITE_CONFIG", "pages.product.option_profiles must be a mapping")
+    slots: list[int] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, Mapping):
+            _fail("INVALID_SITE_CONFIG", f"pages.product.full_samples[{index}] must be a mapping")
+        slot = item.get("slot")
+        if type(slot) is not int or slot not in (1, 2, 3):
+            _fail("INVALID_SITE_CONFIG", f"pages.product.full_samples[{index}].slot must be 1, 2 or 3")
+        url = str(item.get("url") or "").strip()
+        if not url.startswith(("/", "http://", "https://")):
+            _fail("INVALID_SITE_CONFIG", f"pages.product.full_samples[{index}].url is invalid")
+        if not str(item.get("option_model") or "").strip():
+            _fail("INVALID_SITE_CONFIG", f"pages.product.full_samples[{index}].option_model is required")
+        profile_name = str(item.get("option_profile") or "").strip()
+        if profile_name and profile_name not in profiles:
+            _fail("INVALID_SITE_CONFIG", f"unknown pages.product.option_profiles entry: {profile_name}")
+        if slot in slots:
+            _fail("INVALID_SITE_CONFIG", "pages.product.full_samples contains duplicate slots")
+        slots.append(slot)
+
+
 def _validate_full_requirements(config: Mapping[str, Any], groups: Mapping[str, Mapping[str, Any]]) -> None:
     _validate_readonly_requirements(config, groups)
+    product = _page(config, "product")
+    _validate_full_samples(product)
     cart = _page(config, "cart")
     _require_selectors(
         cart,

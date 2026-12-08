@@ -176,7 +176,7 @@ def test_lavetir_collection_and_product_readonly_contract() -> None:
     selectors = product["selectors"]
     assert selectors["purchase_area"]["value"] == "form.product-single__form"
     assert selectors["title"]["value"] == ".product-single__title"
-    assert selectors["price"]["value"] == ".product__price"
+    assert selectors["price"]["value"] == '[class*="productSummary-prices-"] strong'
     assert selectors["gallery"]["value"] == ".product-slideshow"
     assert selectors["color"]["value"] == ".shopify-color-selector"
     assert (
