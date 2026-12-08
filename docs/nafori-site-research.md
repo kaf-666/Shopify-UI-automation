@@ -1,5 +1,11 @@
 # NAFORI 站点接入调研
 
+> 2026-12-08 contract update: the current NAFORI Full suite uses two Direct
+> samples (Color variant + plugin Size, and native Color + native Size), so it
+> is 38 case executions for `both`; Readonly is back to 22. The historical 30/22
+> results below are kept as the pre-change observation and are not current
+> contract counts.
+
 - 调研日期：2026-12-04
 - 目标站点：<https://www.nafori.com/>
 - 调研范围：只读 DOM / 页面能力 / 访问策略 / 本地试跑 / CI 接入。CI 代码在 PR #36；Nafori 的 Jenkins Readonly/Full 任务已创建，已合并并切回 `*/main`。

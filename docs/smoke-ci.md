@@ -46,7 +46,7 @@ bootstrap and `.venv\Scripts\python.exe`. Both then run the same Python
 dispatcher. Dependencies remain pinned by `requirements.lock.txt`.
 
 Smoke failure is caught at its Jenkins stage so the scan/schema gates and
-`post(always)` still execute. CLI 0/1/2 and Full 30 / Readonly 22 remain unchanged.
+`post(always)` still execute. CLI 0/1/2 and Full 38–44 / Readonly 22 remain unchanged.
 Only a validated, fully scanned current-run snapshot can be archived, followed
 by acknowledgement. Valid business FAIL results retain current evidence and
 eligible Full/both failure observations. Missing results, failed gates, failed

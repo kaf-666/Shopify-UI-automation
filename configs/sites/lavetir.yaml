@@ -246,6 +246,22 @@ pages:
 
   product:
     url: /products/a-line-princess-chiffon-scoop-3-4-sleeves-mother-of-the-bride-dresses-with-appliques-ruffles-12010206a1
+    # Direct smoke samples three fixed PDPs. Keep ``url`` as the first entry
+    # for legacy tools that still read the single-product key.
+    direct_urls:
+      - /products/a-line-princess-chiffon-scoop-3-4-sleeves-mother-of-the-bride-dresses-with-appliques-ruffles-12010206a1
+    # Lavetir jobs remain disabled. Keep its current three samples for
+    # compatibility until the Venia option selectors are revalidated.
+    full_samples:
+      - slot: 1
+        url: /products/a-line-princess-chiffon-scoop-3-4-sleeves-mother-of-the-bride-dresses-with-appliques-ruffles-12010206a1
+        option_model: venia_plugin
+      - slot: 2
+        url: /products/sheath-column-off-the-shoulder-short-sleeves-satin-floor-length-mother-of-the-bride-dresses-with-embroidery-12013733
+        option_model: venia_plugin
+      - slot: 3
+        url: /products/lace-chiffon-square-neck-3-4-sleeves-3-pieces-pantsuits-with-appliques-jacket-22441666
+        option_model: venia_plugin
 
     color_option_control:
       strategy: associated_label
@@ -292,9 +308,9 @@ pages:
 
       price:
         by: css
-        value: ".product__price"
+        value: '[class*="productSummary-prices-"] strong'
         stability: HIGH
-        notes: Verified readable price; selector currently matches two visible theme nodes and ProductPage uses first
+        notes: Venia current-price node; the stable class prefix avoids the hashed CSS-module suffix
 
       gallery:
         by: css

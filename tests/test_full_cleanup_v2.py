@@ -145,7 +145,7 @@ def test_production_end_to_end(monkeypatch, tmp_path, capsys, mode):
     if mode.startswith("fatal"):
         assert data["fatal_error"]["message"] == "OFFLINE_FRAMEWORK_FAILURE"
         assert vp["partial"] is True
-        assert len(vp["cases"]) < 15
+        assert len(vp["cases"]) < 22
         assert any(c["status"] == "FAIL" for c in vp["cases"])
     if mode == "fatal_blocked":
         assert vp["cleanup"]["status"] == "BLOCKED"
@@ -164,11 +164,11 @@ def test_desktop_complete_mobile_partial(monkeypatch, tmp_path):
     code, data, path, sessions, _closed = run_cli(monkeypatch, tmp_path, mode="fatal", both=True)
     assert code == 1 and validate_json(path.parent, "website_smoke_v1")
     desktop, mobile = data["viewports"]
-    assert desktop["status"] == "PASS" and len(desktop["cases"]) == 15
+    assert desktop["status"] == "PASS" and len(desktop["cases"]) == 22
     assert "partial" not in desktop
     assert mobile["partial"] is True and mobile["status"] == "FAIL"
-    assert 0 < len(mobile["cases"]) < 15
-    assert data["summary"]["total"] == 15 + len(mobile["cases"])
+    assert 0 < len(mobile["cases"]) < 22
+    assert data["summary"]["total"] == 22 + len(mobile["cases"])
     assert sessions[0][1] is not sessions[1][1]
     assert data["mutation_summary"]["expected_mutation"] == sum(
         v["mutation_summary"]["expected_mutation"] for v in data["viewports"])

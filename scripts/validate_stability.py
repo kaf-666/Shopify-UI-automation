@@ -16,7 +16,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from utils.smoke_case_contract import WEBSITE_CASE_IDS
 from utils.stability import (
+    FULL_CASES_BOTH,
+    FULL_CASES_PER_VIEWPORT,
     STABILITY_SCHEMA_VERSION,
     atomic_write_json,
     build_stability_record,
@@ -34,15 +37,9 @@ def check(ok: bool, label: str, detail: str = "") -> bool:
 
 
 def _case_statuses(cart_status: str = "PASS") -> list[dict[str, str]]:
-    case_ids = [
-        "WSMOKE-DIRECT-01", "WSMOKE-DIRECT-02", "WSMOKE-DIRECT-03",
-        "WSMOKE-SEARCH-01", "WSMOKE-SEARCH-02", "WSMOKE-SEARCH-03", "WSMOKE-SEARCH-04",
-        "WSMOKE-HOME-01", "WSMOKE-NAV-01", "WSMOKE-PLP-01", "WSMOKE-PDP-01",
-        "WSMOKE-CART-01", "WSMOKE-CART-02", "WSMOKE-CART-03", "WSMOKE-CHECKOUT-01",
-    ]
     values = []
     for viewport in ("desktop", "mobile"):
-        for case_id in case_ids:
+        for case_id in WEBSITE_CASE_IDS:
             status = cart_status if viewport == "desktop" and case_id == "WSMOKE-CART-03" else "PASS"
             values.append({"viewport": viewport, "case_id": case_id, "status": status})
     return values
@@ -56,13 +53,13 @@ def _record(
     http: dict[str, int] | None = None,
     cart_failure: bool = False,
 ) -> dict[str, Any]:
-    desktop = {"pass": 15, "fail": 0, "blocked": 0}
-    mobile = {"pass": 15, "fail": 0, "blocked": 0}
-    combined = {"pass": 30, "fail": 0, "blocked": 0}
+    desktop = {"pass": FULL_CASES_PER_VIEWPORT, "fail": 0, "blocked": 0}
+    mobile = {"pass": FULL_CASES_PER_VIEWPORT, "fail": 0, "blocked": 0}
+    combined = {"pass": FULL_CASES_BOTH, "fail": 0, "blocked": 0}
     failures: list[dict[str, str]] = []
     if cart_failure:
-        desktop = {"pass": 14, "fail": 1, "blocked": 0}
-        combined = {"pass": 29, "fail": 1, "blocked": 0}
+        desktop = {"pass": FULL_CASES_PER_VIEWPORT - 1, "fail": 1, "blocked": 0}
+        combined = {"pass": FULL_CASES_BOTH - 1, "fail": 1, "blocked": 0}
         failures = [{
             "viewport": "desktop",
             "case_id": "WSMOKE-CART-03",
@@ -113,7 +110,7 @@ def _metadata_results() -> dict[str, Any]:
             {
                 "viewport": viewport,
                 "status": "PASS",
-                "summary": {"pass": 15, "fail": 0, "blocked": 0, "total": 15},
+                "summary": {"pass": FULL_CASES_PER_VIEWPORT, "fail": 0, "blocked": 0, "total": FULL_CASES_PER_VIEWPORT},
                 "pre_clean": {"status": "PASS"},
                 "cleanup": {"status": "PASS"},
                 "cases": [],
@@ -126,7 +123,7 @@ def _metadata_results() -> dict[str, Any]:
         "finished_at": "2026-08-21T00:01:00+08:00",
         "duration_ms": 60_000,
         "overall_status": "PASS",
-        "summary": {"pass": 30, "fail": 0, "blocked": 0, "total": 30},
+        "summary": {"pass": FULL_CASES_BOTH, "fail": 0, "blocked": 0, "total": FULL_CASES_BOTH},
         "viewports": viewports,
         "fatal_error": None,
     }

@@ -10,6 +10,19 @@ from utils.site_access import SignedRequestPolicy
 SHIREES = load_site_config("shirees")
 
 
+def test_shirees_full_samples_cover_three_option_models() -> None:
+    product = SHIREES["pages"]["product"]
+    assert [sample["slot"] for sample in product["full_samples"]] == [1, 2, 3]
+    assert [sample["option_model"] for sample in product["full_samples"]] == [
+        "color_variant_size_plugin",
+        "color_size_plugin",
+        "color_size_variant",
+    ]
+    assert product["full_samples"][1]["option_profile"] == "plugin_color"
+    assert product["full_samples"][2]["option_profile"] == "native_color_size"
+    assert set(product["option_profiles"]) == {"plugin_color", "native_color_size"}
+
+
 def test_shirees_signed_request_profile_contract() -> None:
     access = SHIREES["access"]
 

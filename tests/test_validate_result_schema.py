@@ -138,18 +138,8 @@ def test_readonly_suite_has_separate_root_and_frozen_case_contract() -> None:
     assert schema.ARTIFACT_ROOTS["website_smoke_readonly_v1"].as_posix().endswith(
         "artifacts/website-smoke-readonly-v1"
     )
-    assert tuple(schema.SUITE_CASE_IDS["website_smoke_readonly_v1"]) == (
-        "RSMOKE-DIRECT-01",
-        "RSMOKE-DIRECT-02",
-        "RSMOKE-SEARCH-01",
-        "RSMOKE-SEARCH-02",
-        "RSMOKE-SEARCH-03",
-        "RSMOKE-SEARCH-04",
-        "RSMOKE-HOME-01",
-        "RSMOKE-NAV-01",
-        "RSMOKE-PLP-01",
-        "RSMOKE-PDP-01",
-        "RSMOKE-PDP-02",
+    assert tuple(schema.SUITE_CASE_IDS["website_smoke_readonly_v1"]) == tuple(
+        schema.WEBSITE_READONLY_CASE_IDS
     )
 
 
@@ -158,9 +148,9 @@ def test_readonly_desktop_fixture_passes(tmp_path: Path) -> None:
     assert schema.validate_json(result_path.parent, "website_smoke_readonly_v1")
 
 
-def test_readonly_both_fixture_passes_with_top_total_22(tmp_path: Path) -> None:
+def test_readonly_both_fixture_passes_with_expected_top_total(tmp_path: Path) -> None:
     data = _readonly_result([_viewport("desktop"), _viewport("mobile")])
-    assert data["summary"]["total"] == 22
+    assert data["summary"]["total"] == len(schema.WEBSITE_READONLY_CASE_IDS) * 2
     result_path = _write_result(tmp_path, data)
     assert schema.validate_json(result_path.parent, "website_smoke_readonly_v1")
 

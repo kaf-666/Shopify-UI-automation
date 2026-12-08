@@ -43,6 +43,11 @@ class ProductPage(BasePage):
 
     PAGE_NAME = "product"
 
+    def __init__(self, page, site_config: Optional[dict] = None,
+                 viewport: str = "desktop", option_profile: Optional[dict] = None):
+        super().__init__(page, site_config, viewport)
+        self.option_profile = dict(option_profile or {})
+
     def open(self) -> None:
         super().open(ready_selector="title")
 
@@ -72,21 +77,38 @@ class ProductPage(BasePage):
         return self.locator("gallery").first
 
     def purchase_area(self):
-        """返回主商品购买表单根节点。"""
+        """返回主商品购买表单根节点（可被商品级 option profile 覆盖）。"""
+        selector = str(self.option_profile.get("purchase_area_selector") or "").strip()
+        if selector:
+            return self.page.locator(selector).first
         return self.locator("purchase_area").first
 
     # ------------------------------------------------------------------- 选项
     def color_group(self):
-        """返回颜色选项组定位器（fieldset[name=Color]）。"""
+        """返回颜色选项组定位器（可被商品级 option profile 覆盖）。"""
+        selector = str(self.option_profile.get("color_selector") or "").strip()
+        if selector:
+            return self.page.locator(selector).first
         return self.locator("color").first
 
     def color_options(self):
-        """返回颜色 radio 选项定位器集合。"""
+        """返回颜色选项定位器集合（可被商品级 option profile 覆盖）。"""
+        selector = str(self.option_profile.get("color_option_selector") or "").strip()
+        if selector:
+            return self.color_group().locator(selector)
         return self.color_group().locator('input[type="radio"]')
 
     def _size_resolver(self) -> SizeOptionResolver:
-        """创建无 DOM 缓存的实时尺码解析器。"""
-        return SizeOptionResolver(self.page, self.page_config(), self.purchase_area)
+        """创建无 DOM 缓存的实时尺码解析器（支持商品级 native size 模型）。"""
+        page_config = self.page_config()
+        size_model = self.option_profile.get("size_model")
+        if isinstance(size_model, dict):
+            page_config = dict(page_config)
+            page_config["size_resolver"] = {
+                **(page_config.get("size_resolver") or {}),
+                "models": [size_model],
+            }
+        return SizeOptionResolver(self.page, page_config, self.purchase_area)
 
     def add_to_cart_button(self):
         """返回加购按钮定位器。"""
@@ -250,6 +272,9 @@ class ProductPage(BasePage):
         )
 
     def _color_option_control_config(self) -> dict:
+        strategy = str(self.option_profile.get("color_control_strategy") or "").strip()
+        if strategy:
+            return {"strategy": strategy}
         config = self.page_config().get("color_option_control") or {}
         return config if isinstance(config, dict) else {}
 

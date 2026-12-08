@@ -67,6 +67,19 @@ class CartDrawer(BasePage):
         """返回抽屉内商品行数量。"""
         return self.cart_items().count()
 
+    def wait_item_count(self, count: int, timeout: int = 10_000) -> None:
+        """等待抽屉商品行达到指定数量（AJAX 重渲染后的稳定点）。"""
+        expect(self.cart_items()).to_have_count(count, timeout=timeout)
+
+    def find_item_index_by_product_path(self, product_path: str) -> int:
+        """按商品路径精确查找购物车行（比标题更可靠）。"""
+        wanted = urlparse(str(product_path or "")).path.rstrip("/")
+        for index in range(self.item_count()):
+            actual = urlparse(str(self.get_item_identity(index).get("product_path") or "")).path.rstrip("/")
+            if wanted and actual == wanted:
+                return index
+        raise IndexError(f"cart item product path not found: {product_path!r}")
+
     def _item(self, index: int = 0):
         items = self.cart_items()
         total = items.count()
@@ -267,7 +280,14 @@ class CartDrawer(BasePage):
         if containers.count() == 0 and selector != ".cart__item--variants, .cart__item--properties":
             containers = item.locator(".cart__item--variants, .cart__item--properties")
         for i in range(containers.count()):
-            text = containers.nth(i).inner_text()
+            try:
+                # The drawer can rerender between count() and a row read while
+                # the second cart line is being inserted. Keep the read bounded
+                # and skip a node that disappeared instead of waiting 45s on a
+                # stale index.
+                text = containers.nth(i).inner_text(timeout=3_000)
+            except Exception:
+                continue
             value = self._parse_label_value(text, key)
             if value:
                 return value

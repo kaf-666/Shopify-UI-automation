@@ -17,9 +17,13 @@ from pathlib import Path
 from platform import python_version
 from typing import Any, Iterable, Optional
 from utils.errors import contains_sensitive_binding
+from utils.smoke_case_contract import WEBSITE_CASE_IDS
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 WEBSITE_ARTIFACT_ROOT = PROJECT_ROOT / "artifacts" / "website-smoke-v1"
+FULL_CASES_PER_VIEWPORT = len(WEBSITE_CASE_IDS)
+FULL_CASES_MIN_PER_VIEWPORT = 19  # two Direct samples (slots 1 and 3)
+FULL_CASES_BOTH = FULL_CASES_PER_VIEWPORT * 2
 HISTORY_FILENAME = "stability-history.jsonl"
 STABILITY_SCHEMA_VERSION = 2
 VALID_TRIGGERS = {"TIMER", "MANUAL", "SCM", "OTHER", "UNKNOWN"}
@@ -282,7 +286,8 @@ def _eligible(results: dict, viewport: str) -> tuple[bool, str]:
         return False, "desktop and mobile results are not both present"
     if any(
         not isinstance(item, dict)
-        or _int_value((item.get("summary") or {}).get("total"), -1) != 15
+        or _int_value((item.get("summary") or {}).get("total"), -1)
+        not in (FULL_CASES_MIN_PER_VIEWPORT, FULL_CASES_PER_VIEWPORT)
         for item in viewports
     ):
         return False, "one or more viewport gates are incomplete"
@@ -332,6 +337,10 @@ def build_stability_record(
     artifact_gate = _normalize_gate(env.get("STABILITY_ARTIFACT_GATE"), "PASS")
 
     duration_ms = _int_value(results.get("duration_ms"))
+    case_count_per_viewport = _int_value(
+        ((_viewport_by_name(results, "desktop") or {}).get("summary") or {}).get("total"),
+        FULL_CASES_PER_VIEWPORT,
+    )
     return {
         "schema_version": STABILITY_SCHEMA_VERSION,
         "suite": "website-smoke-v1",
@@ -348,6 +357,7 @@ def build_stability_record(
         "duration_seconds": round(duration_ms / 1000, 3),
         "python_version": python_version(),
         "playwright_version": _safe_playwright_version(),
+        "case_count_per_viewport": case_count_per_viewport,
         "desktop": vps["desktop"],
         "mobile": vps["mobile"],
         "combined": combined,
@@ -452,11 +462,14 @@ def _status_for_records(records: list[dict], target: int, strict_mixed: bool = F
     case_failure_counts: Counter[str] = Counter()
     for record in records:
         combined = _counts(record.get("combined"))
+        expected_per_viewport = _int_value(
+            record.get("case_count_per_viewport"), FULL_CASES_PER_VIEWPORT
+        )
         if not (
             record.get("jenkins_result") == "SUCCESS"
-            and combined == {"pass": 30, "fail": 0, "blocked": 0}
-            and _counts(record.get("desktop")) == {"pass": 15, "fail": 0, "blocked": 0}
-            and _counts(record.get("mobile")) == {"pass": 15, "fail": 0, "blocked": 0}
+            and combined == {"pass": expected_per_viewport * 2, "fail": 0, "blocked": 0}
+            and _counts(record.get("desktop")) == {"pass": expected_per_viewport, "fail": 0, "blocked": 0}
+            and _counts(record.get("mobile")) == {"pass": expected_per_viewport, "fail": 0, "blocked": 0}
             and record.get("pre_clean") == "PASS"
             and record.get("cleanup") == "PASS"
             and record.get("schema_gate") == "PASS"

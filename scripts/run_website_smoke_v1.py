@@ -15,10 +15,11 @@
 
 执行模型：
     每 viewport 一个 BrowserContext，顺序执行 Direct -> Search -> Browse
-    Journey（15 Cases / viewport）；Browse 结束于 Checkout，最终清理后销毁 Context。
+    Journey（19 或 22 Cases / viewport）；Direct 覆盖站点配置的 2–3 个
+    固定商品样本，Browse 结束于 Checkout，最终清理后销毁 Context。
     Desktop / Mobile 顺序执行，不并行。
 
-退出码：0 = 30/30 全 PASS，1 = 任一 FAIL/BLOCKED，2 = 非法视口。
+退出码：0 = 全部 PASS，1 = 任一 FAIL/BLOCKED，2 = 非法视口。
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from pages.base_page import BasePage
 from tests.website_smoke_v1_cases import WebsiteSmokeV1Runner
-from utils.smoke_case_contract import WEBSITE_CASE_IDS
+from utils.smoke_case_contract import website_case_ids
 from utils.artifacts import (
     artifact_display_path,
     canonical_site_name,
@@ -124,8 +125,10 @@ class PartialViewportResult(ViewportResult):
 def _build_viewport_result(vp, results, runner, metadata, started_at, started, *, partial=False):
     counts = count_statuses(results)
     mutation = _runner_mutation_summary(runner)
-    passed = (not partial and tuple(getattr(case, "case_id", None) for case in results) == tuple(WEBSITE_CASE_IDS)
-              and counts["PASS"] == len(WEBSITE_CASE_IDS)
+    expected_ids = tuple(getattr(runner, "expected_case_ids", None)
+                         or website_case_ids(getattr(runner, "sample_slots", (1, 2, 3))))
+    passed = (not partial and tuple(getattr(case, "case_id", None) for case in results) == expected_ids
+              and counts["PASS"] == len(expected_ids)
               and counts["FAIL"] == counts["BLOCKED"] == 0
               and runner.pre_clean_status == runner.cleanup_status == "PASS"
               and mutation.get("status") == "PASS")
@@ -182,6 +185,12 @@ def run_viewport(
             traffic_inventory=traffic_inventory,
             mutation_policy=mutation_policy,
         )
+        runtime_meta["direct_slots"] = list(runner.sample_slots)
+        runtime_meta["direct_samples"] = [
+            {"slot": item["slot"], "option_model": item["option_model"],
+             "option_profile": item.get("option_profile_name") or None}
+            for item in runner.full_samples
+        ]
         try:
             results = runner.run_all()
             from utils.request_boundary import assert_request_boundary_clean, complete_request_navigation

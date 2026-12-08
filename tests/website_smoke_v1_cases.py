@@ -44,7 +44,14 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
-from flows.shopping_flow import FlowError, ShoppingFlow, normalize, product_match_basis
+from flows.shopping_flow import (
+    FlowError,
+    ShoppingFlow,
+    cents_to_money,
+    normalize,
+    parse_money,
+    product_match_basis,
+)
 from pages.cart_drawer import CartDrawer
 from pages.checkout_page import CheckoutPage
 from pages.collection_page import CollectionPage
@@ -59,6 +66,11 @@ from utils.search_url_diagnostics import (
 )
 from utils.screenshots import capture_case_failure
 from utils.readonly_mutation_guard import missing_transactional_mutation_summary
+from utils.smoke_case_contract import (
+    WEBSITE_MULTI_CART_CASE_ID,
+    website_case_ids,
+    website_direct_case_ids,
+)
 
 STATUS_PASS = "PASS"
 STATUS_FAIL = "FAIL"
@@ -108,8 +120,58 @@ def checkout_variant_matches(variant: str, color: str, size: str) -> tuple[bool,
     return (color_ok, size_ok if color_ok else False)
 
 
+def direct_product_urls(site_config: dict) -> list[str]:
+    """Return the legacy Readonly Direct samples."""
+    product = ((site_config or {}).get("pages") or {}).get("product") or {}
+    raw = product.get("direct_urls")
+    if isinstance(raw, (list, tuple)) and raw:
+        return [str(item) for item in raw]
+    single = str(product.get("url") or "").strip()
+    return [single] if single else []
+
+
+def full_samples(site_config: dict) -> list[dict]:
+    """Return 2-3 Full samples with their option model/profile."""
+    product = ((site_config or {}).get("pages") or {}).get("product") or {}
+    profiles = product.get("option_profiles") or {}
+    raw = product.get("full_samples")
+    samples: list[dict] = []
+    if isinstance(raw, (list, tuple)) and raw:
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            slot = int(item.get("slot") or 0)
+            url = str(item.get("url") or "").strip()
+            profile_name = str(item.get("option_profile") or "").strip()
+            profile = profiles.get(profile_name) if profile_name else None
+            if slot not in (1, 2, 3) or not url:
+                raise ValueError("full_samples entries require slot 1..3 and url")
+            if profile_name and not isinstance(profile, dict):
+                raise ValueError(f"unknown option_profile: {profile_name}")
+            samples.append({
+                "slot": slot,
+                "url": url,
+                "option_model": str(item.get("option_model") or "unknown"),
+                "option_profile": profile or {},
+                "option_profile_name": profile_name,
+            })
+    else:
+        urls = direct_product_urls(site_config)
+        slots = (1, 3) if len(urls) == 2 else (1, 2, 3)
+        samples = [
+            {"slot": slot, "url": url, "option_model": "legacy",
+             "option_profile": {}, "option_profile_name": ""}
+            for slot, url in zip(slots[:len(urls)], urls)
+        ]
+    samples.sort(key=lambda item: item["slot"])
+    slots = [item["slot"] for item in samples]
+    if len(samples) not in (2, 3) or len(set(slots)) != len(slots):
+        raise ValueError("full_samples must contain 2 or 3 unique samples")
+    return samples
+
+
 class WebsiteSmokeV1Runner:
-    """针对单个 BrowserRuntime 顺序执行三条购买 Journey（15 Cases）。"""
+    """针对单个 BrowserRuntime 顺序执行 Full Journey（19 或 22 Cases）。"""
 
     def __init__(
         self,
@@ -150,11 +212,39 @@ class WebsiteSmokeV1Runner:
         self._journey = ""
         self._traffic_inventory = traffic_inventory
 
-        self._cases: Dict[str, tuple] = {
-            # ------------------------------------------------------- Direct
-            "WSMOKE-DIRECT-01": ("Direct PDP Landing", [], "direct", self._c_direct01),
-            "WSMOKE-DIRECT-02": ("Direct PDP Variant + Add To Cart", ["WSMOKE-DIRECT-01"], "direct", self._c_direct02),
-            "WSMOKE-DIRECT-03": ("Direct PDP Cart Consistency", ["WSMOKE-DIRECT-02"], "direct", self._c_direct03),
+        self.full_samples = full_samples(site_config)
+        self.sample_slots = [sample["slot"] for sample in self.full_samples]
+        self.expected_case_ids = website_case_ids(self.sample_slots)
+
+        self._cases: Dict[str, tuple] = {}
+        previous_direct_id = None
+        for sample in self.full_samples:
+            slot = sample["slot"]
+            label = f"P{slot}"
+            landing, variant, cart = website_direct_case_ids(slot)
+            dependencies = [] if previous_direct_id is None else [previous_direct_id]
+            self._cases[landing] = (
+                f"Direct PDP Landing [{label}: {sample['option_model']}]",
+                dependencies, "direct",
+                lambda s=slot: self._c_direct01(s),
+            )
+            self._cases[variant] = (
+                f"Direct PDP Variant + Add To Cart [{label}: {sample['option_model']}]",
+                [landing], "direct",
+                lambda s=slot: self._c_direct02(s),
+            )
+            self._cases[cart] = (
+                f"Direct PDP Cart Consistency [{label}: {sample['option_model']}]",
+                [variant], "direct",
+                lambda s=slot: self._c_direct03(s),
+            )
+            previous_direct_id = cart
+
+        self._cases[WEBSITE_MULTI_CART_CASE_ID] = (
+            "Multi-Item Cart + Remove One", [previous_direct_id], "direct",
+            self._c_cart_multi,
+        )
+        self._cases.update({
             # ------------------------------------------------------- Search
             "WSMOKE-SEARCH-01": ("Search Entry Available", [], "search", self._c_search01),
             "WSMOKE-SEARCH-02": ("Search Returns Products", ["WSMOKE-SEARCH-01"], "search", self._c_search02),
@@ -169,7 +259,7 @@ class WebsiteSmokeV1Runner:
             "WSMOKE-CART-02": ("Cart Variant Consistency", ["WSMOKE-CART-01"], "browse", self._c_cart02),
             "WSMOKE-CART-03": ("Cart Quantity Update", ["WSMOKE-CART-02"], "browse", self._c_cart03),
             "WSMOKE-CHECKOUT-01": ("Checkout Entry + Core + Consistency", ["WSMOKE-CART-03"], "browse", self._c_checkout01),
-        }
+        })
 
     # ------------------------------------------------------------------- 辅助
     def _cf_detected(self) -> bool:
@@ -607,12 +697,78 @@ class WebsiteSmokeV1Runner:
             )
 
     # ============================================================ Journey Direct
-    def _c_direct01(self) -> str:
-        """Direct PDP Landing：第一张业务 UI 页面即 PDP，购买区完整初始化。"""
-        prod = ProductPage(self.page, self.site_config, self.viewport)
+    def _assert_line_price(self, expected_price, prefix: str) -> str:
+        """Compare the displayed PDP price with the pre-discount cart unit price."""
+        line = self.flow.cart_state_line(0)
+        raw = line.get("price")
+        if raw is None:
+            raw = line.get("final_price")
+        actual = cents_to_money(raw)
+        expected = parse_money(expected_price)
+        if expected is None or actual is None:
+            raise FlowError(
+                f"{prefix}_PRICE_UNAVAILABLE",
+                f"pdp={expected_price!r} cart={raw!r}",
+            )
+        if actual != expected:
+            raise FlowError(
+                f"{prefix}_PRICE_MISMATCH",
+                f"pdp={expected} cart={actual}",
+            )
+        final = cents_to_money(line.get("final_price"))
+        detail = f"unit_price={actual}"
+        if final is not None and final != actual:
+            detail += f" discounted_unit={final}"
+        return detail
+
+    def _assert_cart_subtotal(self, quantity: int, prefix: str) -> str:
+        """Compare backend subtotal with the current cart line's unit price."""
+        line = self.flow.cart_state_line(0)
+        raw = line.get("final_price")
+        if raw is None:
+            raw = line.get("price")
+        unit = cents_to_money(raw)
+        subtotal = self.flow.cart_subtotal()
+        if unit is None or subtotal is None:
+            raise FlowError(
+                f"{prefix}_SUBTOTAL_UNAVAILABLE",
+                f"unit={raw!r} subtotal={subtotal!r}",
+            )
+        expected = unit * quantity
+        if subtotal != expected:
+            raise FlowError(
+                f"{prefix}_SUBTOTAL_MISMATCH",
+                f"expected={expected} cart_subtotal={subtotal}",
+            )
+        return f"subtotal={subtotal}"
+
+    def _sample(self, slot: int) -> dict:
+        for sample in self.full_samples:
+            if sample["slot"] == slot:
+                return sample
+        raise FlowError("DIRECT_PDP_SAMPLE_MISSING", f"slot={slot}")
+
+    def _product_page(self, sample: Optional[dict] = None):
+        profile = (sample or {}).get("option_profile") or {}
+        return ProductPage(
+            self.page, self.site_config, self.viewport,
+            option_profile=profile,
+        )
+
+    def _c_direct01(self, slot: int = 1) -> str:
+        """Direct PDP Landing：固定商品样本直达 PDP，购买区完整初始化。"""
+        samples = getattr(self, "full_samples", None)
+        sample = self._sample(slot) if samples else None
+        prod = self._product_page(sample) if sample else ProductPage(
+            self.page, self.site_config, self.viewport
+        )
         self.flow.state["prod"] = prod
+        self.state[f"direct_{slot}_prod"] = prod
         try:
-            prod.open()
+            if sample:
+                prod.open_url(sample["url"])
+            else:
+                prod.open()
         except Exception as exc:
             if self._cf_detected():
                 self._mark_cf()
@@ -621,22 +777,35 @@ class WebsiteSmokeV1Runner:
                     "AUTOMATION_ACCESS: Cloudflare Stability Failure | direct PDP open",
                 ) from exc
             raise FlowError("DIRECT_PDP_LANDING_FAILURE", f"{type(exc).__name__}: {exc}") from exc
-        self.state["direct_path"] = urlparse(self.page.url).path
+        path = urlparse(self.page.url).path
+        self.state[f"direct_{slot}_path"] = path
         try:
             purchase = self.flow.validate_purchase_area(phase="pre_selection")
         except FlowError as exc:
             raise FlowError("DIRECT_PDP_PURCHASE_AREA_NOT_AVAILABLE", str(exc)) from exc
         title, price = purchase["title"], purchase["price"]
         color_count, size_count = purchase["colors"], purchase["sizes"]
-        self.flow.capture_pdp_state(title=title)
-        self.state["direct_stored_title"] = self._stored_title(prod, title)
+        self.flow.capture_pdp_state(title=title, price=price)
+        self.state[f"direct_{slot}_stored_title"] = self._stored_title(prod, title)
+        self.state[f"direct_{slot}_price"] = price
+        model = (sample or {}).get("option_model", "legacy")
         return (
-            f"entry_mode=DIRECT product_path={self.state['direct_path']} title={title[:40]!r} "
-            f"price={price} color_options={color_count} size_options={size_count} pre_selection_ready=True"
+            f"entry_mode=DIRECT product_sample=P{slot} option_model={model} "
+            f"product_path={path} title={title[:40]!r} price={price} "
+            f"color_options={color_count} size_options={size_count} "
+            "pre_selection_ready=True"
         )
 
-    def _c_direct02(self) -> str:
+    def _c_direct02(self, slot: int = 1) -> str:
         """Direct PDP Variant + Add To Cart：变体可选、真实加购、抽屉打开。"""
+        state = getattr(self, "state", {}) or {}
+        flow_state = getattr(self.flow, "state", {}) or {}
+        prod = state.get(f"direct_{slot}_prod") or flow_state.get("prod")
+        if prod is not None and hasattr(self.flow, "state"):
+            self.flow.state["prod"] = prod
+        price = state.get(f"direct_{slot}_price")
+        if price is not None and hasattr(self.flow, "state"):
+            self.flow.state["pdp_price"] = price
         try:
             color = self.flow.select_color()
         except FlowError:
@@ -649,6 +818,15 @@ class WebsiteSmokeV1Runner:
             raise
         except Exception as exc:
             raise FlowError("DIRECT_PDP_SIZE_SELECTION_FAILURE", f"{type(exc).__name__}: {exc}") from exc
+        if hasattr(prod, "get_price") and hasattr(self, "state"):
+            try:
+                selected_price = prod.get_price()
+            except Exception:
+                selected_price = None
+            if selected_price:
+                self.state[f"direct_{slot}_price"] = selected_price
+                if hasattr(self.flow, "state"):
+                    self.flow.state["pdp_price"] = selected_price
         try:
             self.flow.add_to_cart()
             self.flow.capture_cart_state()
@@ -661,18 +839,203 @@ class WebsiteSmokeV1Runner:
             raise FlowError(category, str(exc)) from exc
         except Exception as exc:
             raise FlowError("DIRECT_PDP_ADD_TO_CART_FAILURE", f"{type(exc).__name__}: {exc}") from exc
-        return f"color={color} size={size} atc=True drawer_open=True cart_item=True"
+        return (
+            f"product_sample=P{slot} color={color} size={size} "
+            "atc=True drawer_open=True cart_item=True"
+        )
 
-    def _c_direct03(self) -> str:
-        """Direct PDP Cart Consistency：抽屉内商品与 PDP 所选状态一致，随后 UI 移除。"""
+    def _c_direct03(self, slot: int = 1) -> str:
+        """Direct PDP Cart Consistency：商品/变体/价格/数量一致，随后 UI 移除。"""
         detail = self._cart_consistency(
-            "DIRECT_PDP", self.state.get("direct_stored_title", self.flow.state["pdp_title"])
+            "DIRECT_PDP",
+            self.state.get(
+                f"direct_{slot}_stored_title", self.flow.state["pdp_title"]
+            ),
+        )
+        price_detail = self._assert_line_price(
+            self.state[f"direct_{slot}_price"], "DIRECT_PDP"
         )
         try:
             self.flow.remove_and_wait_empty()
         except Exception as exc:
             raise FlowError("CLEANUP_FAILURE", f"UI remove failed: {type(exc).__name__}: {exc}") from exc
-        return f"{detail} remove=True empty=True"
+        return (
+            f"{detail} {price_detail} product_sample=P{slot} "
+            "remove=True empty=True"
+        )
+
+    def _add_direct_product(self, index: int) -> dict:
+        """Add one configured Full sample and return its expected identity."""
+        sample = self.full_samples[index]
+        prod = self._product_page(sample)
+        self.flow.state["prod"] = prod
+        prod.open_url(sample["url"])
+        purchase = self.flow.validate_purchase_area(phase="pre_selection")
+        self.flow.capture_pdp_state(title=purchase["title"], price=purchase["price"])
+        color = self.flow.select_color()
+        size = self.flow.select_size()
+        self.flow.add_to_cart()
+        self.flow.capture_cart_state()
+        return {
+            "index": index,
+            "slot": sample["slot"],
+            "option_model": sample["option_model"],
+            "path": urlparse(self.page.url).path.rstrip("/"),
+            "title": purchase["title"],
+            "price": purchase["price"],
+            "color": color,
+            "size": size,
+        }
+
+    def _c_cart_multi(self) -> str:
+        """Add two distinct products, verify both lines, then remove one."""
+        try:
+            current = self.flow.cart_state_lines()
+        except FlowError as exc:
+            raise FlowError("MULTI_CART_PRECONDITION_FAILED", str(exc)) from exc
+        if current:
+            raise FlowError(
+                "MULTI_CART_PRECONDITION_FAILED",
+                f"cart must be empty before multi-item case (items={len(current)})",
+            )
+
+        first = self._add_direct_product(0)
+        second = self._add_direct_product(1)
+        drawer = self.flow.state["drawer"]
+        drawer.wait_item_count(2)
+
+        lines = self.flow.cart_state_lines()
+        if len(lines) != 2:
+            raise FlowError(
+                "MULTI_CART_LINE_COUNT_MISMATCH",
+                f"backend lines={len(lines)}",
+            )
+
+        expected_by_path = {item["path"]: item for item in (first, second)}
+        for path, expected in expected_by_path.items():
+            line = next(
+                (
+                    item for item in lines
+                    if urlparse(str(item.get("url") or "")).path.rstrip("/") == path
+                    or f"/products/{item.get('handle') or ''}" == path
+                ),
+                None,
+            )
+            if line is None:
+                raise FlowError(
+                    "MULTI_CART_PRODUCT_MISSING",
+                    f"product path={path}",
+                )
+            if line.get("quantity") != 1:
+                raise FlowError(
+                    "MULTI_CART_QUANTITY_MISMATCH",
+                    f"path={path} quantity={line.get('quantity')!r}",
+                )
+            raw = line.get("price")
+            if raw is None:
+                raw = line.get("final_price")
+            actual = cents_to_money(raw)
+            expected_price = parse_money(expected["price"])
+            if actual is None or expected_price is None or actual != expected_price:
+                raise FlowError(
+                    "MULTI_CART_PRICE_MISMATCH",
+                    f"path={path} pdp={expected_price} cart={actual}",
+                )
+            try:
+                row_index = drawer.find_item_index_by_product_path(path)
+            except IndexError as exc:
+                raise FlowError("MULTI_CART_UI_ROW_MISSING", f"path={path}") from exc
+            if normalize(drawer.get_item_quantity(row_index)) != "1":
+                raise FlowError(
+                    "MULTI_CART_UI_QUANTITY_MISMATCH",
+                    f"path={path}",
+                )
+            if normalize(drawer.get_item_color(row_index)).casefold() != normalize(expected["color"]).casefold():
+                raise FlowError("MULTI_CART_COLOR_MISMATCH", f"path={path}")
+            if normalize(drawer.get_item_size(row_index)).casefold() != normalize(expected["size"]).casefold():
+                raise FlowError("MULTI_CART_SIZE_MISMATCH", f"path={path}")
+
+        line_values = [
+            cents_to_money(
+                line.get("final_line_price")
+                if line.get("final_line_price") is not None
+                else line.get("line_price")
+            )
+            for line in lines
+        ]
+        if any(value is None for value in line_values):
+            raise FlowError(
+                "MULTI_CART_SUBTOTAL_UNAVAILABLE",
+                "one or more cart line prices are unreadable",
+            )
+        line_total = sum(line_values)
+        subtotal = self.flow.cart_subtotal()
+        if subtotal is None or subtotal != line_total:
+            raise FlowError(
+                "MULTI_CART_SUBTOTAL_MISMATCH",
+                f"expected={line_total} cart_subtotal={subtotal}",
+            )
+
+        remove_path = second["path"]
+        try:
+            remove_index = drawer.find_item_index_by_product_path(remove_path)
+        except IndexError as exc:
+            raise FlowError("MULTI_CART_UI_ROW_MISSING", f"path={remove_path}") from exc
+        try:
+            with self.page.expect_response(
+                lambda response: "/cart/change" in response.url
+                and response.request.method == "POST",
+                timeout=15_000,
+            ) as change_info:
+                drawer.remove_item(remove_index)
+        except Exception as exc:
+            raise FlowError(
+                "MULTI_CART_REMOVE_FAILURE",
+                f"{type(exc).__name__}: {exc}",
+            ) from exc
+        if change_info.value.status != 200:
+            raise FlowError(
+                "MULTI_CART_REMOVE_FAILURE",
+                f"/cart/change.js returned HTTP {change_info.value.status}",
+            )
+        drawer.wait_item_count(1)
+        remaining = self.flow.cart_state_lines()
+        if len(remaining) != 1:
+            raise FlowError(
+                "MULTI_CART_REMAINING_LINE_MISMATCH",
+                f"remaining backend lines={len(remaining)}",
+            )
+        remaining_path = urlparse(str(remaining[0].get("url") or "")).path.rstrip("/")
+        if not remaining_path:
+            remaining_path = f"/products/{remaining[0].get('handle') or ''}"
+        if remaining_path != first["path"]:
+            raise FlowError(
+                "MULTI_CART_REMAINING_PRODUCT_MISMATCH",
+                f"remaining={remaining_path} expected={first['path']}",
+            )
+        remaining_unit = cents_to_money(
+            remaining[0].get("final_price")
+            if remaining[0].get("final_price") is not None
+            else remaining[0].get("price")
+        )
+        remaining_subtotal = self.flow.cart_subtotal()
+        if remaining_unit is None or remaining_subtotal != remaining_unit:
+            raise FlowError(
+                "MULTI_CART_REMAINING_SUBTOTAL_MISMATCH",
+                f"unit={remaining_unit} subtotal={remaining_subtotal}",
+            )
+
+        try:
+            self.flow.remove_and_wait_empty()
+        except Exception as exc:
+            raise FlowError(
+                "CLEANUP_FAILURE",
+                f"UI remove remaining item failed: {type(exc).__name__}: {exc}",
+            ) from exc
+        return (
+            f"two_items=True removed_one=True remaining={first['path'].rsplit('/', 1)[-1]} "
+            f"subtotal={remaining_subtotal} empty=True"
+        )
 
     # ============================================================ Journey Search
     def _c_search01(self) -> str:
@@ -768,20 +1131,31 @@ class WebsiteSmokeV1Runner:
         except FlowError as exc:
             raise FlowError("SEARCH_PURCHASE_AREA_NOT_AVAILABLE", str(exc)) from exc
         try:
-            self.flow.capture_pdp_state(title=purchase["title"])
+            self.flow.capture_pdp_state(title=purchase["title"], price=purchase["price"])
             color = self.flow.select_color()
             size = self.flow.select_size()
+            selected_price = prod.get_price()
+            if selected_price:
+                self.flow.state["pdp_price"] = selected_price
             self.flow.add_to_cart()
             self.flow.capture_cart_state()
         except FlowError:
             raise
         stored = self._stored_title(prod, self.flow.state["pdp_title"])
         detail = self._cart_consistency("SEARCH", stored)
+        price_detail = ""
+        if getattr(self, "_context", None) is not None:
+            price_detail = self._assert_line_price(
+                self.flow.state.get("pdp_price"), "SEARCH"
+            )
         try:
             self.flow.remove_and_wait_empty()
         except Exception as exc:
             raise FlowError("CLEANUP_FAILURE", f"UI remove failed: {type(exc).__name__}: {exc}") from exc
-        return f"color={color} size={size} {detail} remove=True empty=True"
+        return (
+            f"color={color} size={size} {detail} {price_detail} "
+            "remove=True empty=True"
+        )
 
     # ============================================================ Journey Browse
     def _c_home01(self) -> str:
@@ -880,10 +1254,13 @@ class WebsiteSmokeV1Runner:
         prod = self.state["browse_prod"]
         purchase = self.flow.validate_purchase_area(phase="pre_selection")
         try:
-            self.flow.capture_pdp_state(title=purchase["title"])
+            self.flow.capture_pdp_state(title=purchase["title"], price=purchase["price"])
             color = self.flow.select_color()
             size = self.flow.select_size()
             prod.wait_purchase_ready(phase="post_selection", expected_color=color, expected_size=size)
+            selected_price = prod.get_price()
+            if selected_price:
+                self.flow.state["pdp_price"] = selected_price
         except PurchaseAreaReadinessError as exc:
             raise FlowError("VARIANT_SELECTION_FAILURE", str(exc)) from exc
         except FlowError as exc:
@@ -901,19 +1278,27 @@ class WebsiteSmokeV1Runner:
         return f"atc=True drawer_open=True cart_item=True"
 
     def _c_cart02(self) -> str:
-        """Cart Variant Consistency：抽屉商品与 PDP 选择一致（商品/颜色/尺码/数量）。"""
-        return self._cart_consistency(
+        """Cart Variant Consistency：抽屉商品、变体、价格与 PDP 选择一致。"""
+        detail = self._cart_consistency(
             "PRODUCT", self.state.get("browse_stored_title", self.flow.state["pdp_title"])
         )
+        price_detail = ""
+        if self.flow.state.get("pdp_price") is not None:
+            price_detail = self._assert_line_price(
+                self.flow.state.get("pdp_price"), "PRODUCT"
+            )
+        return f"{detail} {price_detail}".strip()
 
     def _c_cart03(self) -> str:
-        """Cart Quantity Update：真实 +/- 完成 1 -> 2 -> 1，UI 与后端状态一致。
+        """Cart Quantity Update：真实 +/- 完成 1 -> 2 -> 1，UI、后端与价格一致。
 
         来源能力：CART-QTY-02 / CART-QTY-03 / CART-QTY-04（压缩）。
-        Subtotal 仅作观察记录，不作为断言依据。
         """
         drawer = self.flow.state["drawer"]
         try:
+            price_detail = self._assert_line_price(
+                self.flow.state.get("pdp_price"), "CART_QUANTITY"
+            )
             subtotal_before = drawer.get_subtotal()
             drawer.increase_quantity(0)
             drawer.wait_quantity(0, 2)
@@ -925,7 +1310,7 @@ class WebsiteSmokeV1Runner:
                     f"ui={ui_after_inc} backend={backend_after_inc} | "
                     f"{self._quantity_diagnostic_detail(drawer)}",
                 )
-            subtotal_mid = drawer.get_subtotal()
+            subtotal_mid = self._assert_cart_subtotal(2, "CART_QUANTITY_INCREASE")
             drawer.decrease_quantity(0)
             drawer.wait_quantity(0, 1)
             ui_after_dec = drawer.get_item_quantity(0)
@@ -936,6 +1321,7 @@ class WebsiteSmokeV1Runner:
                     f"ui={ui_after_dec} backend={backend_after_dec} | "
                     f"{self._quantity_diagnostic_detail(drawer)}",
                 )
+            subtotal_after = self._assert_cart_subtotal(1, "CART_QUANTITY_DECREASE")
         except FlowError:
             raise
         except IndexError as exc:
@@ -944,11 +1330,59 @@ class WebsiteSmokeV1Runner:
             raise FlowError("CART_QUANTITY_INCREASE_FAILURE", str(exc)) from exc
         except TimeoutError as exc:
             raise FlowError("CART_QUANTITY_UPDATE_TIMEOUT", str(exc)) from exc
-        subtotal_after = drawer.get_subtotal()
         return (
             f"1->2 ui={ui_after_inc} backend={backend_after_inc} "
             f"2->1 ui={ui_after_dec} backend={backend_after_dec} "
-            f"subtotal={subtotal_before}->{subtotal_mid}->{subtotal_after}"
+            f"{price_detail} ui_subtotal={subtotal_before} "
+            f"{subtotal_mid} {subtotal_after}"
+        )
+
+    def _assert_checkout_price(self, checkout, quantity: int) -> str:
+        """Compare checkout price/subtotal with PDP and discounted cart price."""
+        pdp_price = parse_money(self.flow.state.get("pdp_price"))
+        line = self.flow.cart_state_line(0)
+        raw_unit = line.get("price")
+        if raw_unit is None:
+            raw_unit = line.get("final_price")
+        cart_unit = cents_to_money(raw_unit)
+        raw_final = line.get("final_price")
+        if raw_final is None:
+            raw_final = line.get("price")
+        cart_final = cents_to_money(raw_final)
+        checkout_price = parse_money(checkout.get_product_price(0))
+        if (pdp_price is None or cart_unit is None
+                or pdp_price != cart_unit):
+            raise FlowError(
+                "CHECKOUT_PRICE_MISMATCH",
+                f"pdp={pdp_price} cart_unit={cart_unit}",
+            )
+        if (checkout_price is None or cart_final is None
+                or checkout_price != cart_final):
+            raise FlowError(
+                "CHECKOUT_PRICE_MISMATCH",
+                f"cart_final={cart_final} checkout={checkout_price}",
+            )
+        cart_subtotal = self.flow.cart_subtotal()
+        checkout_subtotal = parse_money(checkout.get_subtotal())
+        if cart_final is None or cart_subtotal is None or checkout_subtotal is None:
+            raise FlowError(
+                "CHECKOUT_SUBTOTAL_UNAVAILABLE",
+                f"cart_final={cart_final} cart_subtotal={cart_subtotal} "
+                f"checkout_subtotal={checkout_subtotal}",
+            )
+        if cart_subtotal != cart_final * quantity:
+            raise FlowError(
+                "CHECKOUT_SUBTOTAL_MISMATCH",
+                f"cart_subtotal={cart_subtotal} unit={cart_final} quantity={quantity}",
+            )
+        if checkout_subtotal != cart_subtotal:
+            raise FlowError(
+                "CHECKOUT_SUBTOTAL_MISMATCH",
+                f"cart_subtotal={cart_subtotal} checkout_subtotal={checkout_subtotal}",
+            )
+        return (
+            f"unit_price={checkout_price} subtotal={checkout_subtotal} "
+            f"discounted={str(cart_final != cart_unit).lower()}"
         )
 
     def _c_checkout01(self) -> str:
@@ -1038,8 +1472,11 @@ class WebsiteSmokeV1Runner:
             )
         price = checkout.get_product_price(0)
         subtotal = checkout.get_subtotal()
+        price_detail = self._assert_checkout_price(
+            checkout, int(self.flow.state.get("cart_qty") or 1)
+        )
         return (
             f"checkout_context=True core=True order_summary=True cart_sync={cart_sync} "
             f"product=match quantity={qty_detail} color_match={color_ok} size_match={size_ok} "
-            f"price={price} subtotal={subtotal}{title_note}"
+            f"price={price} subtotal={subtotal} {price_detail}{title_note}"
         )

@@ -81,5 +81,6 @@ Offline regressions run against Chromium and WebKit synthetic DOMs: delayed
 text/size initialization, replaced groups and buttons, model changes, unavailable
 normal sizes, custom-only options, checked-state reset/recovery and persistently
 disabled ATC. Run `python scripts/run_framework_ci.py --report-dir <new-directory>`
-for the complete offline gate. Full remains 30 cases and Readonly 22 for `both`;
-the existing CLI exit codes (0/1/2) remain unchanged.
+for the complete offline gate. Full is 38–44 cases and Readonly 22 for `both`
+(two or three fixed Direct PDP samples plus one Full multi-item cart case); the
+existing CLI exit codes (0/1/2) remain unchanged.

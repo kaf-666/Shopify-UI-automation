@@ -5,8 +5,8 @@ supports two independent production contracts:
 
 | Contract | Per viewport / both | Behavior | CLI |
 | --- | ---: | --- | --- |
-| Full (`website_smoke_v1`) | 15 / 30 | Direct, Search and Browse purchase journeys; cart consistency, quantity and checkout entry | `scripts/run_website_smoke_v1.py` |
-| Readonly (`website_smoke_readonly_v1`) | 11 / 22 | Direct, Search and Browse readiness; legal variant selection and ATC availability | `scripts/run_website_smoke_readonly_v1.py` |
+| Full (`website_smoke_v1`) | 19–22 / 38–44 | Two or three fixed Direct PDP samples with different option models, Search and Browse purchase journeys; cart consistency, price, quantity, multi-item removal and checkout entry | `scripts/run_website_smoke_v1.py` |
+| Readonly (`website_smoke_readonly_v1`) | 11 / 22 | One fixed Direct PDP sample, Search and Browse readiness; legal variant selection and ATC availability | `scripts/run_website_smoke_readonly_v1.py` |
 
 Readonly never intentionally clicks ATC, writes/cleans the cart or enters checkout.
 Its network Mutation Guard aborts recognized cart writes, including forbidden
@@ -108,13 +108,33 @@ Both CLIs accept `--site mondressy|lavetir|shirees|nafori` and
 `--viewport both|desktop|mobile`; viewport defaults to `both`, omitted site uses
 `settings.default_site`. Explicit `--run-id` must be unique. CI also supplies
 `--run-context`, reserved before smoke. Existing run directories are never reused.
-Full has 3 Direct, 4 Search and 8 Browse cases per viewport; Readonly has 2 Direct,
-4 Search and 5 Browse cases. Browse waits for the collection's first product link
+Full has 6 or 9 Direct cases (two or three fixed PDP samples with different
+option models), 4 Search, 8 Browse and one multi-item cart case per viewport;
+Readonly has 2 Direct (one fixed PDP sample), 4 Search and 5 Browse cases.
+Browse waits for the collection's first product link
 to become stably actionable, then evaluates up to five visible cards and opens
 the first PDP with a visible colour control; size and ATC are then asserted by
 the PDP case, so a single-colour or late-hydrating first card does not block the
 purchase contract. A partial/fatal run retains executed state without inventing
 missing cases.
+
+Full samples come from `pages.product.full_samples` in each site profile. Each
+sample declares a `slot`, `url`, `option_model`, and optional `option_profile`
+for plugin-rendered or native Color/Size controls. Use two samples when a site
+does not have all three option models; do not pad a missing model with a
+duplicate product. Readonly keeps the original single
+`pages.product.direct_urls` sample and is intentionally not expanded.
+
+Full checks the displayed PDP price against the backend cart pre-discount unit
+price, then checks the discounted cart unit/subtotal against checkout, and adds
+one two-product cart case per site that removes one line and verifies the
+remaining product/subtotal. Automatic discounts are accepted and reported as
+`discounted_unit` rather than treated as a mismatch. Readonly remains strictly
+non-mutating; price/cart consistency applies to Full only. The daily Full job is
+the full-chain sample path; keep the four-hour Readonly job read-only. If a
+separate weekly deep job is needed, point it at the same site's
+`Jenkinsfile.full.<site>` with a weekly cron; do not add cart/checkout to the
+Readonly job.
 
 | Exit | Meaning |
 | --- | --- |
@@ -201,13 +221,13 @@ use the Jenkins scheduler's configured timezone, not the reader's local timezone
 
 | Job | SCM script | Cases (`both`) | Cron | Stability |
 | --- | --- | ---: | --- | --- |
-| Mondressy - Website Smoke - Full | `Jenkinsfile.full` | 30 | `H H * * *` | Full/both |
+| Mondressy - Website Smoke - Full | `Jenkinsfile.full` | 38 | `H H * * *` | Full/both |
 | Mondressy - Website Smoke - Readonly | `Jenkinsfile.readonly` | 22 | `H */4 * * *` | None |
-| Lavetir - Website Smoke - Full | `Jenkinsfile.full.lavetir` | 30 | `12 10 * * *` | Full/both |
+| Lavetir - Website Smoke - Full | `Jenkinsfile.full.lavetir` | 44 | `12 10 * * *` | Full/both |
 | Lavetir - Website Smoke - Readonly | `Jenkinsfile.readonly.lavetir` | 22 | `H H/4 * * *` | None |
-| Shirees - Website Smoke - Full | `Jenkinsfile.full.shirees` | 30 | `H 18 * * *` | Full/both |
+| Shirees - Website Smoke - Full | `Jenkinsfile.full.shirees` | 44 | `H 18 * * *` | Full/both |
 | Shirees - Website Smoke - Readonly | `Jenkinsfile.readonly.shirees` | 22 | `H 1-23/4 * * *` | None |
-| Nafori - Website Smoke - Full | `Jenkinsfile.full.nafori` | 30 | `H 20 * * *` | Full/both |
+| Nafori - Website Smoke - Full | `Jenkinsfile.full.nafori` | 38 | `H 20 * * *` | Full/both |
 | Nafori - Website Smoke - Readonly | `Jenkinsfile.readonly.nafori` | 22 | `H 3-23/4 * * *` | None |
 
 All expose `SMOKE_VIEWPORT=both|desktop|mobile`; each binds only its own three

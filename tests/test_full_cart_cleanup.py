@@ -19,6 +19,23 @@ BASE = "https://mondressy.com"
 SECRET = "private-cookie-token-signature"
 
 
+def offline_site_config() -> dict:
+    """Minimal offline profile with the three fixed Direct samples."""
+    return {
+        "base_url": BASE,
+        "pages": {
+            "product": {
+                "url": "/products/test-sample-1",
+                "direct_urls": [
+                    "/products/test-sample-1",
+                    "/products/test-sample-2",
+                    "/products/test-sample-3",
+                ],
+            }
+        },
+    }
+
+
 def cart(*quantities):
     return {"item_count": sum(quantities), "items": [
         {"quantity": q, "customer": SECRET} for q in quantities
@@ -218,7 +235,7 @@ def test_closed_page_uses_context_api_and_closed_context_blocks():
         def request(self):
             raise RuntimeError(SECRET)
     api = FakeAPI(cart(1))
-    flow = ShoppingFlow(ClosedPage(), {"base_url": BASE}, "desktop",
+    flow = ShoppingFlow(ClosedPage(), offline_site_config(), "desktop",
                         api_request=api, mutation_policy=policy(api))
     flow.cleanup_cart()
     assert flow.last_cleanup_report["status"] == "PASS"
@@ -232,7 +249,7 @@ def test_closed_page_uses_context_api_and_closed_context_blocks():
 
 def make_runtime(api):
     return SimpleNamespace(page=object(), context=FakeContext(api), access_policy=None,
-                           site_config={"base_url": BASE}, site_name="mondressy",
+                           site_config=offline_site_config(), site_name="mondressy",
                            metadata=lambda: {"engine": "chromium", "device": None})
 
 
@@ -256,7 +273,7 @@ def install_journeys(monkeypatch, *, checkout_fail=False, empty=False):
 def test_every_journey_is_cleaned_and_checkout_failure_is_preserved(monkeypatch, tmp_path, checkout_fail):
     install_journeys(monkeypatch, checkout_fail=checkout_fail)
     api = FakeAPI()
-    runner = WebsiteSmokeV1Runner(make_runtime(api), {"base_url": BASE}, "desktop",
+    runner = WebsiteSmokeV1Runner(make_runtime(api), offline_site_config(), "desktop",
                                  artifact_dir=tmp_path, mutation_policy=policy(api))
     runner.run_all()
     assert [r["journey"] for r in runner.cleanup_reports] == ["pre_clean", "direct", "search", "browse"]
@@ -272,7 +289,7 @@ def test_every_journey_is_cleaned_and_checkout_failure_is_preserved(monkeypatch,
 
 def test_fatal_journey_still_cleans_in_finally(monkeypatch, tmp_path):
     api = FakeAPI()
-    runner = WebsiteSmokeV1Runner(make_runtime(api), {"base_url": BASE}, "desktop",
+    runner = WebsiteSmokeV1Runner(make_runtime(api), offline_site_config(), "desktop",
                                  artifact_dir=tmp_path, mutation_policy=policy(api))
     def fatal(_journey):
         api.cart = cart(1)
@@ -286,7 +303,7 @@ def test_fatal_journey_still_cleans_in_finally(monkeypatch, tmp_path):
 
 def test_final_cleanup_internal_error_never_masks_business_failure(monkeypatch, tmp_path):
     api = FakeAPI()
-    runner = WebsiteSmokeV1Runner(make_runtime(api), {"base_url": BASE}, "desktop",
+    runner = WebsiteSmokeV1Runner(make_runtime(api), offline_site_config(), "desktop",
                                  artifact_dir=tmp_path, mutation_policy=policy(api))
     def fatal(_journey):
         raise RuntimeError("original business failure")
@@ -315,7 +332,7 @@ def test_valid_clear_response_with_invalid_postcheck_is_blocked():
 
 def test_earlier_failure_cannot_be_hidden_by_later_pass(tmp_path):
     api = FakeAPI(cart(1))
-    runner = WebsiteSmokeV1Runner(make_runtime(api), {"base_url": BASE}, "desktop",
+    runner = WebsiteSmokeV1Runner(make_runtime(api), offline_site_config(), "desktop",
                                  artifact_dir=tmp_path, mutation_policy=policy(api))
     api.post_status = 500
     runner._journey = "direct"
@@ -373,7 +390,7 @@ def test_real_cli_results_schema_and_audit_before_close(monkeypatch, tmp_path, c
 def test_browse_without_atc_is_empty_and_sends_no_post(monkeypatch, tmp_path):
     install_journeys(monkeypatch, empty=True)
     api = FakeAPI()
-    runner = WebsiteSmokeV1Runner(make_runtime(api), {"base_url": BASE}, "mobile",
+    runner = WebsiteSmokeV1Runner(make_runtime(api), offline_site_config(), "mobile",
                                  artifact_dir=tmp_path, mutation_policy=policy(api))
     runner.run_all()
     assert runner.cleanup_status == "PASS"

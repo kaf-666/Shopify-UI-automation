@@ -16,6 +16,25 @@ from pages.search_page import SearchPage
 from tests.website_smoke_readonly_v1_cases import WebsiteSmokeReadonlyV1Runner
 from tests.website_smoke_v1_cases import WebsiteSmokeV1Runner
 from utils.readonly_mutation_guard import ReadonlyMutationGuard
+
+
+def _runner_site_config() -> dict:
+    return {
+        "base_url": "https://www.lavetir.com",
+        "pages": {
+            "product": {
+                "direct_urls": ["/products/sample-one"],
+                "full_samples": [
+                    {"slot": 1, "url": "/products/sample-one",
+                     "option_model": "color_variant_size_plugin"},
+                    {"slot": 2, "url": "/products/sample-two",
+                     "option_model": "color_size_plugin"},
+                    {"slot": 3, "url": "/products/sample-three",
+                     "option_model": "color_size_variant"},
+                ],
+            }
+        },
+    }
 from utils.search_url_diagnostics import (
     DIAGNOSTIC_ATTRIBUTE,
     build_search_home_url_diagnostic,
@@ -449,7 +468,7 @@ def test_full_and_readonly_classifications_and_results_evidence_are_preserved(
     )
     runner = runner_type(
         runtime,
-        {"base_url": "https://www.lavetir.com"},
+        _runner_site_config(),
         "mobile",
         artifact_dir=tmp_path,
     )
@@ -549,7 +568,7 @@ def test_full_and_readonly_keep_independent_evidence_capture_errors_in_results_j
     )
     runner = runner_type(
         runtime,
-        {"base_url": "https://www.lavetir.com"},
+        _runner_site_config(),
         "mobile",
         artifact_dir=tmp_path,
     )
@@ -821,7 +840,7 @@ def test_recovery_diagnostic_reaches_full_results_and_schema_validator(
     )
     runner = runner_type(
         runtime,
-        {"base_url": "https://www.lavetir.com"},
+        _runner_site_config(),
         "mobile",
         artifact_dir=tmp_path,
     )
@@ -917,7 +936,7 @@ def test_full_and_readonly_preserve_submit_classification_for_diagnostic_timeout
     )
     runner = runner_type(
         runtime,
-        {"base_url": "https://www.lavetir.com"},
+        _runner_site_config(),
         "mobile",
         artifact_dir=tmp_path,
     )

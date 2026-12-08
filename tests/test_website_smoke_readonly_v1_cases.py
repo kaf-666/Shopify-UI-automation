@@ -17,10 +17,20 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 READONLY_CASE_FILE = PROJECT_ROOT / "tests" / "website_smoke_readonly_v1_cases.py"
 
 
+def _site_config() -> dict:
+    return {
+        "pages": {
+            "product": {
+                "direct_urls": ["/products/sample-one"]
+            }
+        }
+    }
+
+
 def _runner() -> WebsiteSmokeReadonlyV1Runner:
     return WebsiteSmokeReadonlyV1Runner(
         SimpleNamespace(page=object()),
-        {},
+        _site_config(),
         "desktop",
     )
 

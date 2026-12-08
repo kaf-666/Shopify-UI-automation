@@ -8,7 +8,9 @@ import pytest
 from flows.shopping_flow import FlowError
 from scripts.validate_result_schema import validate_json
 from tests import test_full_cleanup_v2 as harness
-from tests.test_full_cart_cleanup import BASE, SECRET, FakeAPI, make_runtime, cart, policy
+from tests.test_full_cart_cleanup import (
+    BASE, SECRET, FakeAPI, cart, make_runtime, policy, offline_site_config,
+)
 from tests.website_smoke_v1_cases import WebsiteSmokeV1Runner
 
 
@@ -47,7 +49,7 @@ def test_same_context_adoption_retains_dependencies_and_cleans_after_old_page_cl
     api = FakeAPI(cart(1))
     runtime = runtime_with_page(api)
     guard = policy(api)
-    runner = WebsiteSmokeV1Runner(runtime, {"base_url": BASE}, viewport, mutation_policy=guard)
+    runner = WebsiteSmokeV1Runner(runtime, offline_site_config(), viewport, mutation_policy=guard)
     initial = runner.flow
     page = Page(runtime.context)
     runner._adopt_business_page(page)
@@ -79,7 +81,7 @@ def test_same_context_adoption_retains_dependencies_and_cleans_after_old_page_cl
 def test_rejected_adoption_never_changes_flow_or_uses_other_session(mode, code):
     api = FakeAPI(cart(1))
     runtime = runtime_with_page(api)
-    runner = WebsiteSmokeV1Runner(runtime, {"base_url": BASE}, "desktop", mutation_policy=policy(api))
+    runner = WebsiteSmokeV1Runner(runtime, offline_site_config(), "desktop", mutation_policy=policy(api))
     original = runner.flow
     page = Page(runtime.context)
     if mode == "closed":
@@ -172,7 +174,7 @@ def test_initial_missing_dependency_rejects_adoption_and_cleanup_fails_closed(mi
     runtime = runtime_with_page(api)
     if missing == "api":
         runtime.context.request = None
-    runner = WebsiteSmokeV1Runner(runtime, {"base_url": BASE}, "desktop",
+    runner = WebsiteSmokeV1Runner(runtime, offline_site_config(), "desktop",
                                  mutation_policy=None if missing == "policy" else policy(api))
     with pytest.raises(FlowError, match="UNAVAILABLE"):
         runner._adopt_business_page(Page(runtime.context))
@@ -192,7 +194,7 @@ def test_real_playwright_context_identity_and_foreign_page_rejection():
             original = context.new_page()
             runtime = SimpleNamespace(page=original, context=context, access_policy=None)
             guard = policy()
-            runner = WebsiteSmokeV1Runner(runtime, {"base_url": BASE}, "desktop", mutation_policy=guard)
+            runner = WebsiteSmokeV1Runner(runtime, offline_site_config(), "desktop", mutation_policy=guard)
             page = context.new_page()
             runner._adopt_business_page(page)
             original.close()

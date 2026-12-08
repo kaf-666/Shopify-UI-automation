@@ -294,6 +294,20 @@ pages:
 
   product:
     url: /products/a-line-princess-scoop-lace-embroidery-mother-of-the-bride-dresses-floral-ankle-length-short-sleeves-mon2313179
+    # Direct smoke samples three fixed PDPs. Keep ``url`` as the first entry
+    # for legacy tools that still read the single-product key.
+    direct_urls:
+      - /products/a-line-princess-scoop-lace-embroidery-mother-of-the-bride-dresses-floral-ankle-length-short-sleeves-mon2313179
+    # Full samples are intentionally different option models. Mondressy has no
+    # verified plugin-color sample, so only P1 and P3 run; do not pad with a
+    # duplicate. Readonly keeps direct_urls unchanged.
+    full_samples:
+      - slot: 1
+        url: /products/a-line-princess-scoop-lace-embroidery-mother-of-the-bride-dresses-floral-ankle-length-short-sleeves-mon2313179
+        option_model: color_variant_size_plugin
+      - slot: 3
+        url: /products/sheath-column-one-shoulder-tulle-wedding-guest-dresses-floor-length-sleeveless-floral-lace-mon8040357w
+        option_model: color_size_variant
     # The themed radio has a clipped 1px box; the label receives user clicks.
     color_option_control:
       strategy: associated_label
@@ -359,9 +373,9 @@ pages:
 
       price:
         by: css
-        value: ".product__price"
+        value: ".product-block--price .product__price.on-sale, .product-block--price .product__price:not(.product__price--compare)"
         stability: HIGH
-        notes: regular price span inside .product-block--price
+        notes: prefer the visible sale price; exclude the compare-at price node
 
       gallery:
         by: css
