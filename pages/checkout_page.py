@@ -152,19 +152,39 @@ class CheckoutPage(BasePage):
         }
 
     # ------------------------------------------------------------ Order Summary
-    def _summary_section(self):
-        """返回 Order Summary 区域定位器。
+    def _summary_sections(self) -> list:
+        """返回文档中所有 Order Summary 区域定位器（保持 DOM 顺序）。"""
+        headings = self.page.get_by_role("heading", name="Order summary")
+        try:
+            count = headings.count()
+        except Exception:
+            return []
+        sections = []
+        for i in range(min(count, 4)):
+            try:
+                section = headings.nth(i).locator("xpath=ancestor::section[1]")
+                if section.count():
+                    sections.append(section)
+            except Exception:
+                continue
+        return sections
 
-        Shopify Checkout 布局中 Order Summary 位于 main 之外
-        （footer / 侧栏），按 "Order summary" 语义标题的祖先 section 定位；
-        找不到时回退为文档级 role=cell 检索。
+    def _summary_section(self):
+        """返回包含 Cost Summary 小计的 Order Summary 区域。
+
+        Shopify 移动端 Checkout 会同时渲染展开版和折叠抽屉版两份
+        Order Summary；折叠版可能排在 DOM 前面且没有 Subtotal 行。
+        优先选择实际包含小计的区域，找不到时回退到第一个区域。
         """
-        heading = self.page.get_by_role("heading", name="Order summary").first
-        if heading.count():
-            sec = heading.locator("xpath=ancestor::section[1]")
-            if sec.count():
-                return sec
-        return None
+        sections = self._summary_sections()
+        for section in sections:
+            try:
+                text = " ".join(section.inner_text().split())
+            except Exception:
+                continue
+            if re.search(r"Subtotal\s*\$", text):
+                return section
+        return sections[0] if sections else None
 
     def _cells(self):
         """Order Summary 商品行语义单元格（role=cell，非 hash class）。
@@ -333,11 +353,21 @@ class CheckoutPage(BasePage):
                 return text
         return ""
 
-    def get_subtotal(self) -> str:
-        """返回 Cost Summary 中的 Subtotal 金额（观察用途），不可读返回空串。"""
-        text = self.order_summary_text()
-        m = re.search(r"Subtotal\s*(\$[\d.,]+)", text)
-        return m.group(1) if m else ""
+    def get_subtotal(self, timeout_ms: int = 3_000) -> str:
+        """返回 Cost Summary 中的 Subtotal 金额（观察用途）。
+
+        Cost Summary 可能比 Contact 区块晚一个 React 渲染窗口出现；
+        有界重试避免把一次尚未完成的水合误判为小计不可读。
+        """
+        deadline = time.monotonic() + max(0, int(timeout_ms)) / 1000.0
+        while True:
+            text = self.order_summary_text()
+            m = re.search(r"Subtotal\s*(\$[\d.,]+)", text)
+            if m:
+                return m.group(1)
+            if time.monotonic() >= deadline:
+                return ""
+            self.page.wait_for_timeout(100)
 
     # ------------------------------------------------------------------ 等待
     def wait_checkout_context(self, timeout_ms: int = 25_000) -> None:

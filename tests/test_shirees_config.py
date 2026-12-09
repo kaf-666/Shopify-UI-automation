@@ -23,6 +23,10 @@ def test_shirees_full_samples_cover_three_option_models() -> None:
     assert set(product["option_profiles"]) == {"plugin_color", "native_color_size"}
 
 
+def test_shirees_product_readiness_timeout_tolerates_slow_hydration() -> None:
+    assert SHIREES["pages"]["product"]["readiness_timeout_ms"] == 25_000
+
+
 def test_shirees_navigation_targets_mother_of_the_bride_menu() -> None:
     selectors = SHIREES["pages"]["navigation"]["selectors"]
 

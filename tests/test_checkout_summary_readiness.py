@@ -54,3 +54,42 @@ def test_missing_order_summary_stays_a_real_timeout(page):
 
     with pytest.raises(TimeoutError, match="order summary"):
         checkout.wait_order_summary(timeout_ms=100)
+
+
+def test_subtotal_prefers_expanded_summary_over_collapsed_drawer(page):
+    page.set_content(
+        """
+        <main id="checkout-main"><h2 id="contact">Contact</h2></main>
+        <section>
+          <h2>Order summary</h2>
+          <div>Order summary Add discount Total 1 item USD $169.99</div>
+        </section>
+        <section>
+          <h2>Order summary</h2>
+          <div>Subtotal $169.99</div>
+          <div>Total USD $169.99</div>
+        </section>
+        """
+    )
+    checkout = CheckoutPage(page, _CONFIG, "mobile")
+
+    assert checkout.get_subtotal(timeout_ms=0) == "$169.99"
+
+
+def test_subtotal_waits_for_late_cost_summary(page):
+    page.set_content(
+        """
+        <main id="checkout-main"><h2 id="contact">Contact</h2></main>
+        <section><h2>Order summary</h2><div id="cost">Order summary</div></section>
+        """
+    )
+    page.evaluate(
+        """() => {
+          setTimeout(() => {
+            document.querySelector('#cost').innerHTML = 'Subtotal $184.99';
+          }, 300);
+        }"""
+    )
+    checkout = CheckoutPage(page, _CONFIG, "mobile")
+
+    assert checkout.get_subtotal(timeout_ms=3_000) == "$184.99"

@@ -96,6 +96,7 @@ NON_BUSINESS_MUTATION_PATH_PREFIXES = (
     "/api/collect",
     "/api/event/collect",
     "/cdn-cgi/rum",
+    "/csplog/api/log/csp",
     "/xoplatform/logger/api/logger",
 )
 LOCALIZATION_CONTEXT_PATH = "/localization"

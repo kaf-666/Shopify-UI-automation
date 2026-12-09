@@ -574,6 +574,19 @@ def test_transactional_policy_ignores_third_party_telemetry() -> None:
     assert policy.summary()["status"] == "PASS"
 
 
+def test_transactional_policy_ignores_paypal_csp_report() -> None:
+    context = _FakeContext()
+    policy = TransactionalMutationPolicy(("www.mondressy.com",))
+    policy.attach(context)
+
+    route = _FakeRoute("https://www.paypal.com/csplog/api/log/csp", "POST")
+    context.handler(route)
+
+    assert route.calls == ["fallback"]
+    assert policy.events() == []
+    assert policy.summary()["status"] == "PASS"
+
+
 @pytest.mark.parametrize(
     "path",
     [

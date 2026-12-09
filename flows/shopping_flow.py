@@ -358,7 +358,7 @@ class ShoppingFlow:
                     ))
         raise FlowError("PRODUCT_NOT_SUITABLE", "前 N 个商品均不满足颜色/尺码/加购条件")
 
-    def validate_purchase_area(self, *, phase="legacy", timeout_ms=15_000) -> dict:
+    def validate_purchase_area(self, *, phase="legacy", timeout_ms=None) -> dict:
         """Delegate page semantics; preserve this flow's failure category/state."""
         try:
             info = self.state["prod"].validate_purchase_area(timeout_ms, phase=phase)

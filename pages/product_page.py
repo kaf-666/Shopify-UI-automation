@@ -1082,7 +1082,9 @@ class ProductPage(BasePage):
             f"readiness_timeline={json.dumps(history, separators=(',', ':'))}"
         )
 
-    def validate_purchase_area(self, timeout_ms: int = 15_000, *, phase="pre_selection") -> dict:
+    def validate_purchase_area(
+        self, timeout_ms: Optional[int] = None, *, phase="pre_selection"
+    ) -> dict:
         """Validate live purchase semantics and text under one shared deadline.
 
         Callers own actions and error categories. This method owns all waiting,
@@ -1091,6 +1093,9 @@ class ProductPage(BasePage):
         """
         if phase not in {"legacy", "pre_selection"}:
             raise ValueError("Purchase-area validation requires legacy or pre_selection")
+        if timeout_ms is None:
+            product_config = (self.site_config.get("pages") or {}).get("product") or {}
+            timeout_ms = int(product_config.get("readiness_timeout_ms") or 15_000)
         timeout_ms = max(0, int(timeout_ms))
         started = time.monotonic()
         deadline = started + timeout_ms / 1000
