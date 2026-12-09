@@ -118,7 +118,7 @@ pages:
         value: 'header .gm-menu-trigger-hover > li.gm-item'
       desktop_target_parent:
         by: css
-        value: 'header .gm-menu-trigger-hover > li > a[title="Moms"]'
+        value: 'header .gm-menu-trigger-hover > li > a[title="Mother of the Bride"]'
       mobile_trigger:
         by: css
         value: 'button[aria-label="Open navigation"]'
@@ -139,7 +139,7 @@ pages:
         value: '#slideout-mobile-navigation button[aria-label="Close navigation"]'
       mobile_target_parent:
         by: css
-        value: 'a[title="Moms"] .gm-retractor'
+        value: 'a[title="Mother of the Bride"] .gm-retractor'
       target_collection:
         by: css
         value: 'a[title="Mother of the Bride Dresses"][href="/collections/mother-dresses"]'

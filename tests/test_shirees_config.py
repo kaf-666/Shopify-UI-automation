@@ -23,6 +23,19 @@ def test_shirees_full_samples_cover_three_option_models() -> None:
     assert set(product["option_profiles"]) == {"plugin_color", "native_color_size"}
 
 
+def test_shirees_navigation_targets_mother_of_the_bride_menu() -> None:
+    selectors = SHIREES["pages"]["navigation"]["selectors"]
+
+    assert (
+        selectors["desktop_target_parent"]["value"]
+        == 'header .gm-menu-trigger-hover > li > a[title="Mother of the Bride"]'
+    )
+    assert (
+        selectors["mobile_target_parent"]["value"]
+        == 'a[title="Mother of the Bride"] .gm-retractor'
+    )
+
+
 def test_shirees_signed_request_profile_contract() -> None:
     access = SHIREES["access"]
 
