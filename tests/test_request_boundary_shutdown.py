@@ -189,6 +189,30 @@ def test_third_party_monorail_is_covered_by_the_generic_telemetry_rule():
     assert boundary.summary()["closing_telemetry_post_cancellation_count"] == 1
 
 
+def test_third_party_fixed_logger_path_is_non_gating_with_unknown_resource():
+    boundary, route = _monorail_route(
+        url="https://monorail-edge.invalid/xoplatform/logger/api/logger",
+        first_party=False,
+        resource_type="unknown",
+        closing=False,
+    )
+    boundary._handle_route(route)
+    boundary.assert_clean()
+    assert boundary.summary()["closing_telemetry_post_cancellation_count"] == 1
+
+
+def test_third_party_analytics_collect_is_non_gating_with_unknown_resource():
+    boundary, route = _monorail_route(
+        url="https://www.google-analytics.com/collect",
+        first_party=False,
+        resource_type="unknown",
+        closing=False,
+    )
+    boundary._handle_route(route)
+    boundary.assert_clean()
+    assert boundary.summary()["closing_telemetry_post_cancellation_count"] == 1
+
+
 def test_third_party_events_cancellation_is_non_gating():
     boundary, route = _monorail_route(
         url="https://analytics.invalid/events", first_party=False

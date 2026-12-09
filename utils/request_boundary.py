@@ -30,6 +30,7 @@ TELEMETRY_POST_PATHS = frozenset({
     "/api/collect",
     "/api/event/collect",
     "/cdn-cgi/rum",
+    "/collect",
     "/xoplatform/logger/api/logger",
 })
 # Shopify's web-pixel sandbox document is analytics infrastructure, normally a
@@ -584,8 +585,8 @@ class RequestBoundary:
                         and request.method == "POST"
                         and not navigation
                         and (
-                            (first_party and (path.startswith(TELEMETRY_POST_PREFIXES)
-                                              or path in TELEMETRY_POST_PATHS))
+                            path in TELEMETRY_POST_PATHS
+                            or (first_party and path.startswith(TELEMETRY_POST_PREFIXES))
                             or (not first_party and request.resource_type in {"fetch", "xhr"})
                         )
                     )

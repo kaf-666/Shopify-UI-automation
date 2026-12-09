@@ -164,7 +164,7 @@ pages:
         value: 'select[name="sort_by"]'
 
   product:
-    url: /products/sheath-column-scoop-neck-satin-beaded-embroidery-floor-length-mother-of-the-bride-groom-dresses-with-ruched-waist-shiczq022
+    url: /products/a-line-princess-v-neck-floor-length-mother-of-the-bride-groom-dresses-with-ruffles-ruched-waist-shi22501284
     # The Shirees PDP theme can block its main thread for >15s during the
     # first hydration on a cold desktop load. Keep the same readiness
     # assertions, but give the initial poll a larger site-specific budget.
@@ -172,12 +172,16 @@ pages:
     # Direct smoke samples three fixed PDPs. Keep ``url`` as the first entry
     # for legacy tools that still read the single-product key.
     direct_urls:
-      - /products/sheath-column-scoop-neck-satin-beaded-embroidery-floor-length-mother-of-the-bride-groom-dresses-with-ruched-waist-shiczq022
+      - /products/a-line-princess-v-neck-floor-length-mother-of-the-bride-groom-dresses-with-ruffles-ruched-waist-shi22501284
+    # P1 keeps the original SHI22501284. Its Color is still a Shopify
+    # variant; the theme renders it with a grouped picker, which ProductPage
+    # detects from the live DOM. The option model therefore stays
+    # color_variant_size_plugin regardless of the control shape.
     # Full samples cover all three option models. Readonly keeps the original
     # direct_urls list and is intentionally not expanded.
     full_samples:
       - slot: 1
-        url: /products/sheath-column-scoop-neck-satin-beaded-embroidery-floor-length-mother-of-the-bride-groom-dresses-with-ruched-waist-shiczq022
+        url: /products/a-line-princess-v-neck-floor-length-mother-of-the-bride-groom-dresses-with-ruffles-ruched-waist-shi22501284
         option_model: color_variant_size_plugin
       - slot: 2
         url: /products/a-line-princess-ball-gowns-strapless-satin-floor-length-prom-dresses-with-sweep-train-pleats-shi22343316
@@ -187,6 +191,9 @@ pages:
         url: /products/sheath-column-v-neck-beaded-embroidery-crinkle-chiffon-floor-length-prom-dresses-with-ruched-waist-side-sash-high-slit-shiq033
         option_model: color_size_variant
         option_profile: native_color_size
+    # Option profiles describe control implementations; option_model above
+    # describes whether Color/Size are Shopify variants or plugin properties.
+    # A grouped variant color picker still uses a color_variant_* model.
     option_profiles:
       plugin_color:
         color_selector: ".shopify-color-selector"

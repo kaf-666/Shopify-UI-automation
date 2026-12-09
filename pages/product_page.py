@@ -1,9 +1,11 @@
 """商品详情（PDP）页面对象。
 
-颜色 / 尺码选择基于真实表单状态（radio.checked）判定。尺码通过
-SizeOptionResolver 先识别 Group/Model，再归一化 option；class 仅参与
-MODEL_02 的不可用状态识别，不作为 selected state。提供加购按钮定位
-与真实加购点击。
+颜色 / 尺码选择基于真实表单状态判定：原生或插件 radio 使用
+``radio.checked``，grouped variant color picker 使用选中 choice 的
+``is-selected`` 状态。颜色是否为 Shopify variant 由商品数据决定，
+与控件形态无关。尺码通过 SizeOptionResolver 先识别 Group/Model，
+再归一化 option；class 仅参与 MODEL_02 的不可用状态识别，不作为
+selected state。提供加购按钮定位与真实加购点击。
 """
 
 from __future__ import annotations
@@ -33,6 +35,14 @@ READINESS_SNAPSHOT_PROBE_TIMEOUT_MS = 250
 THEME_READINESS_PROBE_TIMEOUT_MS = 2_000
 READINESS_POLL_QUANTUM_MS = 250
 
+GROUPED_COLOR_ROOT_SELECTOR = ".grouped-variant-color-picker"
+GROUPED_COLOR_TOGGLE_SELECTOR = ".grouped-variant-color-picker__toggle"
+GROUPED_COLOR_PANEL_SELECTOR = ".grouped-variant-color-picker__panel"
+GROUPED_COLOR_GROUP_SELECTOR = "[data-grouped-variant-color-group]"
+GROUPED_COLOR_CHOICE_GROUP_SELECTOR = "[data-grouped-variant-color-choice-group]"
+GROUPED_COLOR_CHOICE_SELECTOR = "[data-grouped-variant-color-choice]"
+GROUPED_COLOR_DISPLAY_SELECTOR = "[data-grouped-variant-color-display-value]"
+
 
 class PurchaseAreaReadinessError(TimeoutError):
     """购买区未在 bounded timeout 内进入稳定可测试状态。"""
@@ -43,10 +53,36 @@ class ProductPage(BasePage):
 
     PAGE_NAME = "product"
 
+    _GROUPED_CHOICE_SNAPSHOT_JS = r"""
+        choices => choices.map((choice, index) => {
+            const group = choice.closest('[data-grouped-variant-color-choice-group]');
+            const style = getComputedStyle(choice);
+            const rect = choice.getBoundingClientRect();
+            return {
+                index,
+                value: choice.getAttribute('data-grouped-variant-color-value') || '',
+                name: choice.getAttribute('data-grouped-variant-color-name') || '',
+                selected: choice.classList.contains('is-selected'),
+                disabled: choice.disabled ||
+                    (choice.getAttribute('aria-disabled') || '').toLowerCase() === 'true',
+                visible: rect.width > 0 && rect.height > 0 &&
+                    style.display !== 'none' && style.visibility !== 'hidden',
+                group: group
+                    ? group.getAttribute('data-grouped-variant-color-choice-group') || ''
+                    : '',
+            };
+        })
+    """
+
     def __init__(self, page, site_config: Optional[dict] = None,
                  viewport: str = "desktop", option_profile: Optional[dict] = None):
         super().__init__(page, site_config, viewport)
         self.option_profile = dict(option_profile or {})
+
+    def _option_profile(self) -> dict:
+        """Return the active profile even for partially initialized test doubles."""
+        profile = getattr(self, "option_profile", {})
+        return profile if isinstance(profile, dict) else {}
 
     def open(self) -> None:
         super().open(ready_selector="title")
@@ -78,7 +114,7 @@ class ProductPage(BasePage):
 
     def purchase_area(self):
         """返回主商品购买表单根节点（可被商品级 option profile 覆盖）。"""
-        selector = str(self.option_profile.get("purchase_area_selector") or "").strip()
+        selector = str(self._option_profile().get("purchase_area_selector") or "").strip()
         if selector:
             return self.page.locator(selector).first
         return self.locator("purchase_area").first
@@ -86,14 +122,19 @@ class ProductPage(BasePage):
     # ------------------------------------------------------------------- 选项
     def color_group(self):
         """返回颜色选项组定位器（可被商品级 option profile 覆盖）。"""
-        selector = str(self.option_profile.get("color_selector") or "").strip()
+        selector = str(self._option_profile().get("color_selector") or "").strip()
         if selector:
             return self.page.locator(selector).first
+        if self._grouped_color_present():
+            return self.page.locator(GROUPED_COLOR_ROOT_SELECTOR).first
         return self.locator("color").first
 
     def color_options(self):
         """返回颜色选项定位器集合（可被商品级 option profile 覆盖）。"""
-        selector = str(self.option_profile.get("color_option_selector") or "").strip()
+        if self._color_control_strategy() == "grouped_picker":
+            selector = str(self._option_profile().get("color_option_selector") or "").strip()
+            return self.color_group().locator(selector or GROUPED_COLOR_CHOICE_SELECTOR)
+        selector = str(self._option_profile().get("color_option_selector") or "").strip()
         if selector:
             return self.color_group().locator(selector)
         return self.color_group().locator('input[type="radio"]')
@@ -101,7 +142,7 @@ class ProductPage(BasePage):
     def _size_resolver(self) -> SizeOptionResolver:
         """创建无 DOM 缓存的实时尺码解析器（支持商品级 native size 模型）。"""
         page_config = self.page_config()
-        size_model = self.option_profile.get("size_model")
+        size_model = self._option_profile().get("size_model")
         if isinstance(size_model, dict):
             page_config = dict(page_config)
             page_config["size_resolver"] = {
@@ -272,11 +313,238 @@ class ProductPage(BasePage):
         )
 
     def _color_option_control_config(self) -> dict:
-        strategy = str(self.option_profile.get("color_control_strategy") or "").strip()
+        strategy = str(self._option_profile().get("color_control_strategy") or "").strip()
         if strategy:
             return {"strategy": strategy}
         config = self.page_config().get("color_option_control") or {}
         return config if isinstance(config, dict) else {}
+
+    # ------------------------------------------------------- grouped picker
+    def _grouped_color_present(self) -> bool:
+        """Return whether the theme rendered a grouped variant colour picker."""
+        try:
+            return self.page.locator(GROUPED_COLOR_ROOT_SELECTOR).count() > 0
+        except Exception:
+            return False
+
+    def _color_control_strategy(self) -> str:
+        """Resolve the colour interaction model from the profile or live DOM.
+
+        The option model (variant vs plugin property) is deliberately not
+        inferred here. This only selects how a variant colour is operated:
+        radios/labels or the grouped picker.
+        """
+        profile_strategy = str(
+            self._option_profile().get("color_control_strategy") or ""
+        ).strip().lower()
+        if profile_strategy:
+            return profile_strategy
+        if self._grouped_color_present():
+            return "grouped_picker"
+        try:
+            config = self.page_config().get("color_option_control") or {}
+        except Exception:
+            config = {}
+        if not isinstance(config, dict):
+            return ""
+        return str(config.get("strategy") or "").strip().lower()
+
+    def _grouped_color_toggle(self):
+        selector = str(
+            self._option_profile().get("color_toggle_selector")
+            or GROUPED_COLOR_TOGGLE_SELECTOR
+        ).strip()
+        return self.color_group().locator(selector).first
+
+    def _grouped_color_group_tabs(self):
+        selector = str(
+            self._option_profile().get("color_group_selector")
+            or GROUPED_COLOR_GROUP_SELECTOR
+        ).strip()
+        return self.color_group().locator(selector)
+
+    def _grouped_panel_visible(self) -> bool:
+        panel = self.color_group().locator(
+            str(
+                self._option_profile().get("color_panel_selector")
+                or GROUPED_COLOR_PANEL_SELECTOR
+            )
+        ).first
+        try:
+            return bool(panel.count() and panel.is_visible())
+        except Exception:
+            return False
+
+    def _wait_grouped_color_initialized(self, timeout_ms: int = 5_000) -> None:
+        """Wait for the theme to bind the picker before dispatching clicks.
+
+        The storefront marks the root with ``data-initialized="true"``.
+        Some themes do not publish the flag; give those a short grace window
+        instead of assuming they need the full timeout.
+        """
+        root = self.color_group()
+        try:
+            if not root.count():
+                return
+            initialized = root.get_attribute("data-initialized")
+        except Exception:
+            return
+        if initialized is None:
+            self.page.wait_for_timeout(min(300, timeout_ms))
+            return
+        if str(initialized).lower() == "true":
+            return
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        while time.monotonic() < deadline:
+            try:
+                if str(root.get_attribute("data-initialized") or "").lower() == "true":
+                    return
+            except Exception:
+                return
+            self.page.wait_for_timeout(100)
+
+    def _open_grouped_color_picker(self, timeout_ms: int = 5_000) -> None:
+        root = self.color_group()
+        try:
+            root.wait_for(state="visible", timeout=timeout_ms)
+        except Exception:
+            pass
+        self._wait_grouped_color_initialized(timeout_ms)
+        # The panel is authoritative: mobile WebKit has been observed opening
+        # the panel without updating the toggle's aria-expanded attribute.
+        if self._grouped_panel_visible():
+            return
+        # The theme binds the picker after hydration. A click that lands
+        # before that point is lost, so retry once after a short wait.
+        for attempt in range(2):
+            toggle = self._grouped_color_toggle()
+            if not toggle.count():
+                raise RuntimeError("grouped color picker toggle not found")
+            if self._grouped_panel_visible():
+                return
+            try:
+                toggle.click(timeout=min(2_000, timeout_ms))
+            except PlaywrightTimeoutError:
+                if self._grouped_panel_visible():
+                    return
+                # Lazy-loading PDP layout shifts can keep Playwright's
+                # stability check from settling. Keyboard activation is a
+                # real user gesture and does not depend on pointer hit-testing.
+                toggle.focus()
+                self.page.keyboard.press("Enter")
+            deadline = time.monotonic() + min(2.0, timeout_ms / 1000.0)
+            while time.monotonic() < deadline:
+                if self._grouped_panel_visible():
+                    return
+                self.page.wait_for_timeout(100)
+            if attempt == 0:
+                self.page.wait_for_timeout(500)
+                continue
+            raise RuntimeError("grouped color picker did not open")
+
+    def _grouped_choice_snapshot(self) -> list[dict]:
+        """Read every grouped choice atomically from the live DOM."""
+        try:
+            raw = self.color_options().evaluate_all(
+                self._GROUPED_CHOICE_SNAPSHOT_JS
+            )
+        except Exception:
+            return []
+        if not isinstance(raw, list):
+            return []
+        return [item for item in raw if isinstance(item, dict)]
+
+    def _grouped_selected_value(self) -> Optional[str]:
+        for item in self._grouped_choice_snapshot():
+            if item.get("selected"):
+                return str(item.get("value") or "") or None
+        display = self.color_group().locator(GROUPED_COLOR_DISPLAY_SELECTOR).first
+        if display.count():
+            return display.inner_text().strip() or None
+        return None
+
+    def _grouped_first_available_color(self) -> str:
+        self._open_grouped_color_picker()
+
+        def first_available(items: list[dict]) -> Optional[str]:
+            for item in items:
+                if item.get("selected") or item.get("disabled"):
+                    continue
+                if not item.get("visible"):
+                    continue
+                value = str(item.get("value") or "")
+                if value:
+                    return value
+            return None
+
+        value = first_available(self._grouped_choice_snapshot())
+        if value:
+            return value
+        tabs = self._grouped_color_group_tabs()
+        for i in range(tabs.count()):
+            tab = tabs.nth(i)
+            try:
+                if not tab.is_visible():
+                    continue
+                tab.click()
+            except Exception:
+                continue
+            value = first_available(self._grouped_choice_snapshot())
+            if value:
+                return value
+        selected = self._grouped_selected_value()
+        if selected:
+            return selected
+        raise RuntimeError("No available grouped color option to select")
+
+    def _select_grouped_color(self, value: Optional[str] = None) -> str:
+        self._open_grouped_color_picker()
+        if value is None:
+            value = self._grouped_first_available_color()
+        target = self._normalized(value)
+
+        def find_item() -> Optional[dict]:
+            items = self._grouped_choice_snapshot()
+            for item in items:
+                if self._normalized(item.get("value")) == target:
+                    return item
+            for item in items:
+                if self._normalized(item.get("name")) == target:
+                    return item
+            return None
+
+        item = find_item()
+        if item is None:
+            raise RuntimeError(f"Color option not found: {value}")
+        if not item.get("visible"):
+            key = str(item.get("group") or "")
+            if key:
+                tab = self.color_group().locator(
+                    f'[data-grouped-variant-color-group="{key}"]'
+                ).first
+                if tab.count() and tab.is_visible():
+                    tab.click()
+                item = find_item() or item
+        if item.get("selected"):
+            return value
+        if item.get("disabled"):
+            raise RuntimeError(f"Color option is not available: {value}")
+        index = int(item.get("index", -1))
+        if index < 0:
+            raise RuntimeError(f"Color option not found: {value}")
+        choices = self.color_options()
+        try:
+            choices.nth(index).click(timeout=2_000)
+        except PlaywrightTimeoutError:
+            choices.nth(index).focus()
+            self.page.keyboard.press("Enter")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            selected = self._grouped_selected_value()
+            if self._normalized(selected) == target:
+                return value
+            self.page.wait_for_timeout(100)
+        raise RuntimeError(f"Color selection did not take effect: {value}")
 
     def _theme_readiness_snapshot(self, timeout_ms: Optional[int] = None) -> dict:
         """Observe the configured theme's instance for the current form.
@@ -468,6 +736,11 @@ class ProductPage(BasePage):
 
     def available_color_count(self) -> int:
         """Return the number of available color options."""
+        if self._color_control_strategy() == "grouped_picker":
+            try:
+                return int(self.color_options().count())
+            except Exception:
+                return 0
         return len(
             self.available_options(
                 self.color_options(), self._color_option_control_config()
@@ -483,6 +756,17 @@ class ProductPage(BasePage):
         """
         if deadline is not None and time.monotonic() >= deadline:
             return False
+        if self._color_control_strategy() == "grouped_picker":
+            try:
+                root = self.color_group()
+                if not root.count() or not root.is_visible():
+                    return False
+                toggle = self._grouped_color_toggle()
+                return bool(
+                    toggle.count() and toggle.is_visible() and toggle.is_enabled()
+                )
+            except Exception:
+                return False
         config = self._color_option_control_config()
         # One read-only browser task replaces many sequential protocol reads.
         # Return only a candidate index. The native disabled check remains
@@ -578,12 +862,21 @@ class ProductPage(BasePage):
         """
         timeout_ms = max(1, int(timeout_ms))
         deadline = time.monotonic() + timeout_ms / 1000.0
-        try:
-            group = self.color_group()
-            group.wait_for(state="attached", timeout=timeout_ms)
-            while True:
-                try:
-                    if group.is_visible() and bool(self.color_options().evaluate_all(r"""(radios) => radios.some(radio => {
+        while True:
+            try:
+                grouped = self.page.locator(GROUPED_COLOR_ROOT_SELECTOR).first
+                if (
+                    grouped.count()
+                    and grouped.is_visible()
+                    and grouped.locator(GROUPED_COLOR_CHOICE_SELECTOR).count() > 1
+                ):
+                    return True
+                group = self.color_group()
+                if group.count() and group.is_visible():
+                    if self._color_control_strategy() == "grouped_picker":
+                        if self.color_options().count() > 1:
+                            return True
+                    elif bool(self.color_options().evaluate_all(r"""(radios) => radios.some(radio => {
                         const label = radio.labels && radio.labels[0];
                         const control = label || radio;
                         if (!control || !control.isConnected) return false;
@@ -593,14 +886,12 @@ class ProductPage(BasePage):
                             style.display !== 'none' && style.visibility !== 'hidden';
                     })""")):
                         return True
-                except Exception:
-                    pass
-                remaining = int((deadline - time.monotonic()) * 1000)
-                if remaining <= 0:
-                    return False
-                self.page.wait_for_timeout(min(200, remaining))
-        except Exception:
-            return False
+            except Exception:
+                pass
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                return False
+            self.page.wait_for_timeout(min(200, remaining))
 
     @staticmethod
     def _safe_state(check, default=False):
@@ -1177,6 +1468,8 @@ class ProductPage(BasePage):
 
     def first_available_color(self) -> str:
         """返回第一个未选中的可用颜色，或已选中的可用颜色。"""
+        if self._color_control_strategy() == "grouped_picker":
+            return self._grouped_first_available_color()
         available = self.available_options(
             self.color_options(), self._color_option_control_config()
         )
@@ -1205,6 +1498,8 @@ class ProductPage(BasePage):
         再用 radio.checked 验证选择生效。已选且可用时不重复点击。
         """
         self._wait_theme_ready()
+        if self._color_control_strategy() == "grouped_picker":
+            return self._select_grouped_color(value)
         if value is None:
             value = self.first_available_color()
         radio = self._find_option(
@@ -1231,7 +1526,9 @@ class ProductPage(BasePage):
         return self._size_resolver().select(value)
 
     def get_selected_color(self, *, deadline: Optional[float] = None) -> Optional[str]:
-        """返回当前选中的颜色值（基于 radio.checked 真实表单状态）。"""
+        """返回当前选中的颜色值（radio.checked 或 grouped choice is-selected）。"""
+        if self._color_control_strategy() == "grouped_picker":
+            return self._grouped_selected_value()
         for i in range(self.color_options().count()):
             if deadline is not None and time.monotonic() >= deadline:
                 return None
