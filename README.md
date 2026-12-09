@@ -120,8 +120,12 @@ missing cases.
 
 Full samples come from `pages.product.full_samples` in each site profile. Each
 sample declares a `slot`, `url`, `option_model`, and optional `option_profile`
-for plugin-rendered or native Color/Size controls. Use two samples when a site
-does not have all three option models; do not pad a missing model with a
+for the control implementation (plugin selector, native radio, grouped picker).
+The option model is defined by the product data, not the widget:
+`color_variant_*` means Color is a Shopify variant, `*_size_plugin` means Size
+is a line-item property, and `*_size_variant` means Size is a Shopify variant.
+The same model may be rendered by different controls. Use two samples when a
+site does not have all three option models; do not pad a missing model with a
 duplicate product. Readonly keeps the original single
 `pages.product.direct_urls` sample and is intentionally not expanded.
 
