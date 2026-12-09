@@ -1066,6 +1066,14 @@ class WebsiteSmokeV1Runner:
         """Search Returns Products：提交站点查询词并验证结果与 URL query。"""
         search = self.state["search"]
         try:
+            # A marketing modal can close the slideout between SEARCH-01 and
+            # SEARCH-02 while its locator handler dismisses the overlay.
+            # Rebuild the session instead of filling a hidden input.
+            if not search.is_open() or not search.input().is_visible():
+                self.search_recovery_used = True
+                search.open_from_home(
+                    case_id="WSMOKE-SEARCH-02", browser=self.runtime.engine
+                )
             recovered = search.submit_query(
                 self.positive_query,
                 case_id="WSMOKE-SEARCH-02",

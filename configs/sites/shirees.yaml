@@ -164,16 +164,20 @@ pages:
         value: 'select[name="sort_by"]'
 
   product:
-    url: /products/a-line-princess-v-neck-floor-length-mother-of-the-bride-groom-dresses-with-ruffles-ruched-waist-shi22501284
+    url: /products/sheath-column-scoop-neck-satin-beaded-embroidery-floor-length-mother-of-the-bride-groom-dresses-with-ruched-waist-shiczq022
+    # The Shirees PDP theme can block its main thread for >15s during the
+    # first hydration on a cold desktop load. Keep the same readiness
+    # assertions, but give the initial poll a larger site-specific budget.
+    readiness_timeout_ms: 25000
     # Direct smoke samples three fixed PDPs. Keep ``url`` as the first entry
     # for legacy tools that still read the single-product key.
     direct_urls:
-      - /products/a-line-princess-v-neck-floor-length-mother-of-the-bride-groom-dresses-with-ruffles-ruched-waist-shi22501284
+      - /products/sheath-column-scoop-neck-satin-beaded-embroidery-floor-length-mother-of-the-bride-groom-dresses-with-ruched-waist-shiczq022
     # Full samples cover all three option models. Readonly keeps the original
     # direct_urls list and is intentionally not expanded.
     full_samples:
       - slot: 1
-        url: /products/a-line-princess-v-neck-floor-length-mother-of-the-bride-groom-dresses-with-ruffles-ruched-waist-shi22501284
+        url: /products/sheath-column-scoop-neck-satin-beaded-embroidery-floor-length-mother-of-the-bride-groom-dresses-with-ruched-waist-shiczq022
         option_model: color_variant_size_plugin
       - slot: 2
         url: /products/a-line-princess-ball-gowns-strapless-satin-floor-length-prom-dresses-with-sweep-train-pleats-shi22343316
