@@ -323,11 +323,12 @@ Jenkins 首跑 Readonly #1 的 Mobile 阶段业务用例全部 PASS，但收尾�
    - `ci/smoke_pipeline.groovy` 已接受 `monlaura`；
    - Jenkins credentials 已存在：`MONLAURA_US_SHOPIFY_SIGNATURE`、`MONLAURA_US_SHOPIFY_SIGNATURE_INPUT`、`MONLAURA_US_SHOPIFY_SIGNATURE_AGENT`；
    - 已增加 `tests/test_monlaura_config.py`，并更新站点参数化的 CI/结果测试与 README/站点表。
-3. **Jenkins 任务（已创建，feature branch 验证）**：
+3. **Jenkins 任务（已创建并切回 main）**：
    - `Monlaura - Website Smoke - Readonly`：`Jenkinsfile.readonly.monlaura`，`H 2-23/4 * * *`，`SMOKE_VIEWPORT` 可选 both/desktop/mobile；
    - `Monlaura - Website Smoke - Full`：`Jenkinsfile.full.monlaura`，`H 19 * * *`，`SMOKE_VIEWPORT` 可选 both/desktop/mobile；
-   - 两个任务当前先指向 `*/feat/monlaura-ci-onboarding` 做首跑；合并后切回 `*/main`。
-4. **稳定性基线**：至少保留一次完整 Readonly/both 和两次连续 Full/both；目前本地已完成两次连续 Full。CI 上继续按项目现有稳定性规则记录。
+   - feature branch 首跑：Readonly **#2 SUCCESS（22/22）**，Full **#3 SUCCESS（38/38，schema 38/38）**，Framework **PR-43 #3 PASS**；
+   - 合并 PR #43 后两个任务已切回 `*/main`，后续按各自 cron 运行。
+4. **稳定性基线**：至少保留一次完整 Readonly/both 和两次连续 Full/both；目前本地已完成两次连续 Full，Jenkins feature branch 已完成首轮 Readonly/Full。CI 上继续按项目现有稳定性规则记录。
 
 ## 8. 结论
 
@@ -340,7 +341,7 @@ MONLAURA 是 Shopify Symmetry 8.1.0 站点，页面结构与现有配置化页�
 - 四个代码兼容点已解决：`/cart/update.js` 购物车变更响应、原生 Size picker 的共享作用域关联、Mobile 选色瞬时重渲染的有界重试、Facebook `/tr/` beacon 的非 gating 抑制；
 - 抽屉隐藏 Remove、单色商品不显示 Color 通过站点配置和样本/Collection 选择规避，后续需在 CI 稳定性观察中确认。
 
-当前没有阻塞性的选择器或业务问题。CI 任务与凭据已接入；下一步是 feature branch 首跑、合并后切回 `*/main`，并持续观察稳定性。
+当前没有阻塞性的选择器或业务问题。CI 任务、凭据与 feature branch 首跑均已完成，两个任务已切回 `*/main`；后续按计划运行并持续观察稳定性。
 
 ## 附录：站点配置
 
