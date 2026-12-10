@@ -44,6 +44,10 @@ WEB_PIXEL_SANDBOX_PATH = re.compile(
 # logger, popup/variant apps). During intentional close their responses can be
 # canceled by the driver; first-party writes and navigations still gate.
 MEASUREMENT_HOSTS = {"google.com", "www.google.com", "www.googleadservices.com"}
+# Meta's browser beacon posts to /tr/. Some egresses receive a 302 to the same
+# telemetry endpoint; it is not a storefront navigation or business write.
+FACEBOOK_TRACKING_HOSTS = {"facebook.com", "www.facebook.com"}
+FACEBOOK_TRACKING_PATH = "/tr/"
 STOREFRONT_READ_PATH = re.compile(r"/(?:|search/?|products/[A-Za-z0-9-]+/?|collections/[A-Za-z0-9-]+(?:/products/[A-Za-z0-9-]+)?/?)")
 
 
@@ -117,6 +121,26 @@ def is_verified_private_click_return(request, status, target):
                 and not dest.username and not dest.password and not dest.fragment
                 and re.fullmatch(r"/\.well-known/private-click-measurement/trigger-attribution/[0-9]{2}/[0-9]{2}", dest.path) is not None
                 and len(target) <= 16384 and not any(ord(c) <= 32 or ord(c) == 127 for c in target))
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def is_verified_facebook_tracking_return(request, status, target):
+    """Discard a narrowly identified Meta /tr/ beacon redirect, never send it."""
+    try:
+        source, dest = urlsplit(request.url), urlsplit(target)
+        return (request.method == "POST" and status in REDIRECTS
+                and request.resource_type in {"beacon", "image", "fetch", "xhr", "other"}
+                and not request.is_navigation_request()
+                and source.scheme == dest.scheme == "https"
+                and source.hostname in FACEBOOK_TRACKING_HOSTS
+                and source.hostname == dest.hostname
+                and source.port in {None, 443} and dest.port in {None, 443}
+                and not source.username and not source.password
+                and not dest.username and not dest.password and not dest.fragment
+                and source.path == dest.path == FACEBOOK_TRACKING_PATH
+                and len(target) <= 16384
+                and not any(ord(c) <= 32 or ord(c) == 127 for c in target))
     except (ValueError, TypeError, AttributeError):
         return False
 
@@ -508,6 +532,12 @@ class RequestBoundary:
                     and is_verified_localization_return(request.url, response.status, target, request)):
                 self._reject(route, "LOCALIZATION_RETURN_READ_SUPPRESSED", target=target,
                              status=response.status, gating=False)
+                return
+            if not signed and is_verified_facebook_tracking_return(
+                request, response.status, target
+            ):
+                self._reject(route, "FACEBOOK_TRACKING_RETURN_READ_SUPPRESSED",
+                             target=target, status=response.status, gating=False)
                 return
             if not signed and (is_verified_conversion_return(request, response.status, target)
                                or is_verified_private_click_return(request, response.status, target)):

@@ -420,6 +420,40 @@ def test_verified_conversion_return_is_discarded_without_a_second_request(contex
     assert 'SECRET' not in str(transport.summary())
 
 
+def test_facebook_tracking_return_requires_exact_beacon_shape():
+    from types import SimpleNamespace
+    from utils.request_boundary import is_verified_facebook_tracking_return
+
+    request = SimpleNamespace(
+        url="https://www.facebook.com/tr/?ev=PageView&id=1",
+        method="POST",
+        resource_type="beacon",
+        is_navigation_request=lambda: False,
+    )
+    assert is_verified_facebook_tracking_return(
+        request, 302, "https://www.facebook.com/tr/?ev=PageView&id=1&next=2"
+    )
+    assert not is_verified_facebook_tracking_return(
+        request, 200, "https://www.facebook.com/tr/?ev=PageView&id=1&next=2"
+    )
+    assert not is_verified_facebook_tracking_return(
+        request, 302, "https://example.com/tr/?ev=PageView"
+    )
+    assert not is_verified_facebook_tracking_return(
+        request, 302, "https://www.facebook.com/other"
+    )
+    assert not is_verified_facebook_tracking_return(
+        SimpleNamespace(
+            url="https://www.facebook.com/tr/",
+            method="GET",
+            resource_type="image",
+            is_navigation_request=lambda: False,
+        ),
+        302,
+        "https://www.facebook.com/tr/",
+    )
+
+
 def test_subresource_redirect_fails_without_sending_next_hop(context, servers):
     origin, seen = servers
     transport = boundary(context, origin)

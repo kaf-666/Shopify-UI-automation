@@ -3,7 +3,7 @@
 - 调研日期：2026-12-10
 - 目标站点：<https://www.monlaura.com/>
 - 调研范围：只读 DOM / 页面能力 / 访问策略 / 本地试跑 / 配置与兼容性修复
-- 结论：**MONLAURA 可接入。最终配置下 Readonly both 22/22 PASS，Full both 连续两次 38/38 PASS；0 unexpected / high-risk mutation。已发现并修复三个主题兼容点：`/cart/update.js` 购物车变更响应、原生 Size picker 位于 ATC 表单之外、Mobile 选色后的瞬时重渲染。Full 覆盖 2 种商品模型。**
+- 结论：**MONLAURA 可接入。最终配置下 Readonly both 22/22 PASS，Full both 连续两次 38/38 PASS；0 unexpected / high-risk mutation。已发现并修复三个主题兼容点：`/cart/update.js` 购物车变更响应、原生 Size picker 位于 ATC 表单之外、Mobile 选色后的瞬时重渲染；另按同类遥测规则抑制 Jenkins 出口触发的 Facebook `/tr/` beacon 302。Full 覆盖 2 种商品模型。**
 
 ## 1. 站点概况
 
@@ -273,6 +273,24 @@ Symmetry 把 `variant-picker`（含原生 Color / Size fieldset）和 `form.js-p
 
 结论：**没有可用的 `color_size_plugin` 商品**，Monlaura Full 保持 P1 `color_variant_size_plugin` + P2 `color_size_variant` 的 2 模型覆盖；不为了凑模型再引入无 Size 的 Fabric Swatch。
 
+#### 5.3.7 Facebook `/tr/` beacon 302
+
+Jenkins 首跑 Readonly #1 的 Mobile 阶段业务用例全部 PASS，但收尾时 Facebook
+`POST https://www.facebook.com/tr/` beacon 在 Jenkins 出口返回 302 到同一 `/tr/`
+路径，被 Request Boundary 判为 `REDIRECT_UNSUPPORTED` / gating。该请求是第三方
+遥测，不是业务导航或写入。
+
+已按 Google conversion 的同类边界做法增加精确规则：
+
+- `utils/request_boundary.py`：仅接受 `https://facebook.com|www.facebook.com` 上的
+  `POST /tr/` 且 3xx 返回同一 host/path 的情况，记录
+  `FACEBOOK_TRACKING_RETURN_READ_SUPPRESSED`，不发送下一跳，且非 gating；
+- `tests/test_request_boundary_network.py`：覆盖精确 beacon 接受、200/未知 host/错误 path 拒绝；
+- README 已记录该规则。
+
+修改后 Jenkins 需要重新跑 Readonly/Full；本地 `test_request_boundary_network.py`
+147 passed。
+
 ### 5.4 离线回归
 
 - `python -m pytest -q`：**1413 passed, 3 skipped**。
@@ -319,7 +337,7 @@ MONLAURA 是 Shopify Symmetry 8.1.0 站点，页面结构与现有配置化页�
 - Full both：**连续两次 38/38 PASS**，0 unexpected / high-risk mutation；
 - Full 覆盖 **2 种商品模型**：P1 `color_variant_size_plugin`（属性 Size），P2 `color_size_variant`（原生 Color+Size）；
 - Checkout 可进入并完成核心区块、Order summary、价格/数量/颜色/尺码一致性校验；
-- 三个代码兼容点已解决：`/cart/update.js` 购物车变更响应、原生 Size picker 的共享作用域关联、Mobile 选色瞬时重渲染的有界重试；
+- 四个代码兼容点已解决：`/cart/update.js` 购物车变更响应、原生 Size picker 的共享作用域关联、Mobile 选色瞬时重渲染的有界重试、Facebook `/tr/` beacon 的非 gating 抑制；
 - 抽屉隐藏 Remove、单色商品不显示 Color 通过站点配置和样本/Collection 选择规避，后续需在 CI 稳定性观察中确认。
 
 当前没有阻塞性的选择器或业务问题。CI 任务与凭据已接入；下一步是 feature branch 首跑、合并后切回 `*/main`，并持续观察稳定性。

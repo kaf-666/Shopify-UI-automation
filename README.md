@@ -35,6 +35,10 @@ aborted and separately audited as `GOOGLE_CONVERSION_RETURN_READ_SUPPRESSED`.
 This exact HTTPS provider/endpoint rule sends no follow-up request; unknown
 providers, paths and writing redirects still fail. The Google pagead
 viewthrough-to-1p family additionally requires an identical numeric ad ID.
+An unsigned Meta/Facebook `POST https://www.facebook.com/tr/` beacon redirect
+back to the exact same `/tr/` path is aborted as
+`FACEBOOK_TRACKING_RETURN_READ_SUPPRESSED`; other Facebook paths and hosts stay
+closed.
 During intentional browser disposal, in-flight passive asset reads (including
 first-party `/cdn/` resources and the first-party Shopify web-pixel sandbox
 document) may be canceled without gating the run. Non-navigation GET/HEAD reads
