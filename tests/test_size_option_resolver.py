@@ -252,6 +252,65 @@ def test_uncontrolled_action_exception_is_only_a_category(raw):
     assert SizeOptionResolver._action_error_category(RuntimeError(raw)) == "ACTION_ERROR"
 
 
+def _scope_config() -> dict:
+    config = _config()
+    model = config["size_resolver"]["models"][0]
+    model.update(
+        {
+            "group_selector": "#sizes",
+            "purchase_scope_selector": "product-form.js-product",
+        }
+    )
+    return config
+
+
+def _scope_markup(*, different_scope: bool = False) -> str:
+    purchase_form = """
+      <form id="purchase">
+        <input type="hidden" name="id" value="1">
+      </form>"""
+    size_group = """
+      <fieldset id="sizes">
+        <label for="size-s">S</label>
+        <input id="size-s" type="radio" name="properties[Size]" value="S" hidden>
+        <label for="size-m">M</label>
+        <input id="size-m" type="radio" name="properties[Size]" value="M" hidden>
+      </fieldset>"""
+    if different_scope:
+        return f"""
+          <product-form class="js-product">
+            {purchase_form}
+          </product-form>
+          <product-form class="js-product">
+            {size_group}
+          </product-form>"""
+    return f"""
+      <product-form class="js-product">
+        {purchase_form}
+        {size_group}
+      </product-form>"""
+
+
+def test_purchase_scope_association_accepts_detached_variant_picker(page):
+    page.set_content(_scope_markup())
+    resolver = SizeOptionResolver(
+        page, _scope_config(), lambda: page.locator("#purchase")
+    )
+    group = resolver.detect()
+    assert group is not None
+    assert group.model == "SYNTHETIC_SIZE_RERENDER"
+    assert resolver.select("M") == "M"
+    assert page.locator("#size-m").is_checked()
+
+
+def test_purchase_scope_association_rejects_different_product_scope(page):
+    page.set_content(_scope_markup(different_scope=True))
+    resolver = SizeOptionResolver(
+        page, _scope_config(), lambda: page.locator("#purchase")
+    )
+    assert resolver.detect() is None
+
+
 @pytest.mark.parametrize("viewport", [{"width": 1440, "height": 900}, {"width": 390, "height": 844}])
 def test_native_theme_label_is_used_when_radio_has_a_visible_box_but_is_covered(page, viewport):
     page.set_viewport_size(viewport)

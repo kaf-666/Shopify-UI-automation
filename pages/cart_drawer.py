@@ -26,6 +26,20 @@ PROMOTION_GIFT_APPEARANCE_GRACE_MS = 5_000
 PROMOTION_GIFT_POLL_MS = 50
 QUANTITY_CLICK_TRIAL_TIMEOUT_MS = 5_000
 QUANTITY_CLICK_TIMEOUT_MS = 8_000
+# Shopify themes expose the same AJAX cart mutation through either endpoint.
+# Symmetry (Monlaura) uses POST /cart/update.js for quantity and remove;
+# other themes use POST /cart/change(.js). Both return the same cart payload.
+CART_MUTATION_PATH_MARKERS = ("/cart/change", "/cart/update")
+
+
+def is_cart_mutation_response(response) -> bool:
+    """Return whether a response is a successful-path POST cart mutation."""
+    url = str(getattr(response, "url", "") or "")
+    request = getattr(response, "request", None)
+    method = str(getattr(request, "method", "") or "").upper()
+    return method == "POST" and any(
+        marker in url for marker in CART_MUTATION_PATH_MARKERS
+    )
 
 
 class CartDrawer(BasePage):
@@ -623,8 +637,8 @@ class CartDrawer(BasePage):
         the ancestor form receives the hit. A trial click detects that state
         before the driver's 30-second actionability wait. After re-checking the
         drawer, dispatch the button's own click handler. The caller still waits
-        for ``/cart/change`` and asserts both UI and backend quantity, so this
-        recovery does not weaken the business check.
+        for a ``/cart/change`` or ``/cart/update`` POST and asserts both UI and
+        backend quantity, so this recovery does not weaken the business check.
         """
         diagnostic["quantity_click_method"] = "POINTER"
         try:
@@ -646,7 +660,7 @@ class CartDrawer(BasePage):
             btn.evaluate("element => element.click()")
 
     def _click_quantity_control(self, btn, index: int, before: str) -> None:
-        """等待 change response，并记录不改变业务行为的数量时间线。"""
+        """等待 cart change/update response，并记录不改变业务行为的数量时间线。"""
         started = time.perf_counter()
         diagnostic = {
             "_started_monotonic": started,
@@ -692,8 +706,7 @@ class CartDrawer(BasePage):
         record("quantity_before")
         try:
             with self.page.expect_response(
-                lambda response: "/cart/change" in response.url
-                and response.request.method == "POST",
+                is_cart_mutation_response,
                 timeout=25_000,
             ) as response_info:
                 self._click_quantity_button(btn, diagnostic)
@@ -742,7 +755,9 @@ class CartDrawer(BasePage):
             record("quantity_after_change_response")
             record_replacement("input_replaced_after_change_response")
             if response.status != 200:
-                raise RuntimeError(f"/cart/change.js returned HTTP {response.status}")
+                raise RuntimeError(
+                    f"/cart/change or /cart/update returned HTTP {response.status}"
+                )
             self._wait_quantity_change(index, before)
             record("quantity_after_change_wait")
             record_replacement("input_replaced_after_change_wait")

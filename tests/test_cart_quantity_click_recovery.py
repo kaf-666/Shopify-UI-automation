@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from pages.cart_drawer import CartDrawer
+from pages.cart_drawer import CartDrawer, is_cart_mutation_response
 
 
 class _Button:
@@ -38,6 +38,31 @@ def _drawer(monkeypatch) -> tuple[CartDrawer, list[str]]:
 
 def _intercepted(message="form intercepts pointer events") -> PlaywrightTimeoutError:
     return PlaywrightTimeoutError(message)
+
+
+class _Response:
+    def __init__(self, url: str, method: str = "POST") -> None:
+        self.url = url
+        self.request = type("_Request", (), {"method": method})()
+        self.status = 200
+
+
+def test_cart_mutation_response_accepts_change_and_update_endpoints():
+    assert is_cart_mutation_response(
+        _Response("https://www.monlaura.com/cart/change.js")
+    )
+    assert is_cart_mutation_response(
+        _Response("https://www.monlaura.com/cart/update.js")
+    )
+
+
+def test_cart_mutation_response_rejects_non_mutation_requests():
+    assert not is_cart_mutation_response(
+        _Response("https://www.monlaura.com/cart/add.js")
+    )
+    assert not is_cart_mutation_response(
+        _Response("https://www.monlaura.com/cart/update.js", method="GET")
+    )
 
 
 def test_pointer_click_is_used_when_actionability_passes(monkeypatch):

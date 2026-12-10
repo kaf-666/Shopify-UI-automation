@@ -140,6 +140,7 @@ class SizeOptionResolver:
         group,
         option_selector: str,
         deadline: Optional[float] = None,
+        scope_selector: str = "",
     ) -> bool:
         if self._deadline_exhausted(deadline):
             return False
@@ -158,20 +159,52 @@ class SizeOptionResolver:
             ) == purchase_id:
                 return True
 
-        if not purchase_id:
-            return False
         options = group.locator(option_selector)
-        for index in range(options.count()):
-            if self._deadline_exhausted(deadline):
+        if purchase_id:
+            for index in range(options.count()):
+                if self._deadline_exhausted(deadline):
+                    return False
+                option = options.nth(index)
+                if option.get_attribute("form", timeout=probe_timeout) == purchase_id:
+                    return True
+                option_form = option.locator("xpath=ancestor::form[1]").first
+                if option_form.count() and option_form.get_attribute(
+                    "id", timeout=probe_timeout
+                ) == purchase_id:
+                    return True
+
+        # Some themes render the variant picker (including a native Size
+        # fieldset) and the ATC form as siblings inside one product component
+        # instead of nesting the picker in the form. A configured shared scope
+        # keeps the association explicit: both nodes must resolve to the same
+        # scope element, so unrelated quick-add/related-product pickers cannot
+        # satisfy the check.
+        if scope_selector:
+            group_scope = None
+            purchase_scope = None
+            try:
+                group_scope = group.evaluate_handle(
+                    "(el, selector) => el.closest(selector)", scope_selector
+                )
+                purchase_scope = purchase.evaluate_handle(
+                    "(el, selector) => el.closest(selector)", scope_selector
+                )
+                group_element = group_scope.as_element()
+                purchase_element = purchase_scope.as_element()
+                if group_element is None or purchase_element is None:
+                    return False
+                return bool(
+                    group_element.evaluate(
+                        "(node, other) => node === other", purchase_element
+                    )
+                )
+            except Exception:
                 return False
-            option = options.nth(index)
-            if option.get_attribute("form", timeout=probe_timeout) == purchase_id:
-                return True
-            option_form = option.locator("xpath=ancestor::form[1]").first
-            if option_form.count() and option_form.get_attribute(
-                "id", timeout=probe_timeout
-            ) == purchase_id:
-                return True
+            finally:
+                if group_scope is not None:
+                    group_scope.dispose()
+                if purchase_scope is not None:
+                    purchase_scope.dispose()
         return False
 
     def candidate_group_count(self, deadline: Optional[float] = None) -> int:
@@ -213,7 +246,10 @@ class SizeOptionResolver:
                 ) != expected_name:
                     continue
                 if not self._associated_with_purchase(
-                    group, option_selector, deadline=deadline
+                    group,
+                    option_selector,
+                    deadline=deadline,
+                    scope_selector=str(config.get("purchase_scope_selector") or ""),
                 ):
                     continue
                 return SizeGroup(

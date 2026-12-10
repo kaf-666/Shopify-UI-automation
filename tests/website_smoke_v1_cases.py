@@ -52,7 +52,7 @@ from flows.shopping_flow import (
     parse_money,
     product_match_basis,
 )
-from pages.cart_drawer import CartDrawer
+from pages.cart_drawer import CartDrawer, is_cart_mutation_response
 from pages.checkout_page import CheckoutPage
 from pages.collection_page import CollectionPage
 from pages.home_page import HomePage
@@ -983,8 +983,7 @@ class WebsiteSmokeV1Runner:
             raise FlowError("MULTI_CART_UI_ROW_MISSING", f"path={remove_path}") from exc
         try:
             with self.page.expect_response(
-                lambda response: "/cart/change" in response.url
-                and response.request.method == "POST",
+                is_cart_mutation_response,
                 timeout=15_000,
             ) as change_info:
                 drawer.remove_item(remove_index)
@@ -996,7 +995,7 @@ class WebsiteSmokeV1Runner:
         if change_info.value.status != 200:
             raise FlowError(
                 "MULTI_CART_REMOVE_FAILURE",
-                f"/cart/change.js returned HTTP {change_info.value.status}",
+                f"/cart/change or /cart/update returned HTTP {change_info.value.status}",
             )
         drawer.wait_item_count(1)
         remaining = self.flow.cart_state_lines()

@@ -39,14 +39,25 @@ SIZE_READINESS_DOM = r"""(purchases, args) => {
         const legend = group.querySelector(':scope > legend');
         return legend ? legend.innerText.trim() : (group.getAttribute('name') || '').trim();
     };
-    const associated = (group, radios) => {
+    const associated = (group, radios, config) => {
         if (!purchase) return false;
         const id = purchase.getAttribute('id') || '';
         const form = group.parentElement && group.parentElement.closest('form');
         if (form && (!id || form.getAttribute('id') === id)) return true;
-        if (!id) return false;
-        return radios.some(r => r.getAttribute('form') === id ||
-            (r.parentElement && r.parentElement.closest('form') && r.parentElement.closest('form').getAttribute('id') === id));
+        if (id) {
+            const byForm = radios.some(r => r.getAttribute('form') === id ||
+                (r.parentElement && r.parentElement.closest('form') && r.parentElement.closest('form').getAttribute('id') === id));
+            if (byForm) return true;
+        }
+        // Variant pickers can sit beside the ATC form inside one product
+        // component; require an explicitly configured shared scope.
+        const scopeSelector = config.purchase_scope_selector || '';
+        if (scopeSelector) {
+            const groupScope = group.closest(scopeSelector);
+            const purchaseScope = purchase.closest(scopeSelector);
+            return !!(groupScope && purchaseScope && groupScope === purchaseScope);
+        }
+        return false;
     };
     const models = args.models.filter(c => c.id && c.group_selector && c.option_selector)
         .map(c => ({config:c, groups:Array.from(doc.querySelectorAll(c.group_selector))}));
@@ -62,7 +73,7 @@ SIZE_READINESS_DOM = r"""(purchases, args) => {
             if (!Object.entries(config.required_attributes || {}).every(([k,v]) => norm(group.getAttribute(k)) === norm(v))) continue;
             if (norm(config.expected_name) && norm(groupName(group)) !== norm(config.expected_name)) continue;
             const radios=Array.from(group.querySelectorAll(config.option_selector));
-            if (!associated(group,radios)) continue;
+            if (!associated(group,radios,config)) continue;
             state.size_model=config.id; state.size_group_detected=true;
             state.size_option_total=radios.length;
             const custom=norm(config.custom_size_value || args.custom_value);
