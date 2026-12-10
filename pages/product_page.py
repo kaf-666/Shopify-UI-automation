@@ -1496,24 +1496,48 @@ class ProductPage(BasePage):
         主题可以把点击绑定在 radio 的可见关联控件上；隐藏 radio
         不直接执行 check/JS click，而是走真实用户控件点击，
         再用 radio.checked 验证选择生效。已选且可用时不重复点击。
+
+        A variant selection can replace the colour subtree while the theme
+        repaints (observed on mobile WebKit). One bounded re-resolve keeps that
+        transient from failing the business step; semantic failures surface on
+        the second attempt.
         """
         self._wait_theme_ready()
         if self._color_control_strategy() == "grouped_picker":
             return self._select_grouped_color(value)
-        if value is None:
-            value = self.first_available_color()
-        radio = self._find_option(
-            self.color_options(), value, f"Color option not found: {value}"
-        )
-        if radio.is_checked():
-            return value
-        control = self._option_control(radio, self._color_option_control_config())
-        if control is None:
-            raise RuntimeError(f"Color option has no actionable control: {value}")
-        control.click()
-        if not radio.is_checked():
-            raise RuntimeError(f"Color selection did not take effect: {value}")
-        return value
+
+        last_error: Optional[Exception] = None
+        for attempt in range(2):
+            try:
+                requested = value
+                if requested is None:
+                    requested = self.first_available_color()
+                radio = self._find_option(
+                    self.color_options(), requested,
+                    f"Color option not found: {requested}",
+                )
+                if radio.is_checked():
+                    return requested
+                control = self._option_control(
+                    radio, self._color_option_control_config()
+                )
+                if control is None:
+                    raise RuntimeError(
+                        f"Color option has no actionable control: {requested}"
+                    )
+                control.click()
+                if not radio.is_checked():
+                    raise RuntimeError(
+                        f"Color selection did not take effect: {requested}"
+                    )
+                return requested
+            except PlaywrightTimeoutError as exc:
+                last_error = exc
+                if attempt == 0:
+                    self.page.wait_for_timeout(300)
+                    continue
+                raise
+        raise last_error  # pragma: no cover - the loop always returns or raises
 
     def select_size(self, value: Optional[str] = None) -> str:
         """选择一个可用的普通尺码。

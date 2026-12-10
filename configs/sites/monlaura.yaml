@@ -1,0 +1,311 @@
+# MONLAURA storefront profile (validated locally, 2026-12-10).
+#
+# Platform: Shopify Symmetry 8.1.0 (theme_store_id 568)
+# Shop: xtds1w-yn.myshopify.com
+# Access: signed Shopify web-bot-auth headers; Cloudflare permits the current
+# egress. Unlike NAFORI, no site-level UA override or egress allowlist was
+# required for signed browser access during research.
+#
+# Validation:
+#   python scripts/validate_site_config.py --site monlaura
+#   python scripts/validate_site_access.py --site monlaura --viewport both
+schema_version: 1
+site: monlaura
+base_url: "https://www.monlaura.com"
+
+capabilities:
+  suites:
+    website_smoke_readonly_v1: true
+    website_smoke_v1: true
+  navigation:
+    desktop: mega_menu_hover
+    mobile: drawer_accordion
+  collection:
+    product_cards: true
+    filters: true
+    sort: false
+  product:
+    color: true
+    size: true
+    custom_size: true
+
+access:
+  mode: signed_request
+  source: env
+  env:
+    Signature: MONLAURA_US_SHOPIFY_SIGNATURE
+    Signature-Input: MONLAURA_US_SHOPIFY_SIGNATURE_INPUT
+    Signature-Agent: MONLAURA_US_SHOPIFY_SIGNATURE_AGENT
+  allowed_hosts:
+    - monlaura.com
+    - www.monlaura.com
+
+pages:
+  home:
+    url: /
+    selectors:
+      logo:
+        by: css
+        value: 'a.logo__link'
+      search:
+        desktop:
+          by: css
+          value: 'a.show-search-link:visible'
+        mobile:
+          by: css
+          value: 'a.show-search-link:visible'
+      cart:
+        by: css
+        value: 'a.cart-link:visible'
+
+  search:
+    url: /search
+    # The theme can append a query to the root Home URL while keeping the
+    # configured Home controls visible; keep authority/path strict.
+    home_query_policy: configured_root_with_home_controls
+    smoke_query: dress
+    submit_strategy: enter
+    entry_strategy:
+      desktop: direct_trigger
+      mobile: direct_trigger
+    no_results_text: No results found
+    selectors:
+      # The theme toggles body.show-search and reveals .main-search__container.
+      container:
+        by: css
+        value: '.main-search__container'
+      open_state:
+        by: css
+        value: 'body.show-search'
+      input:
+        by: css
+        value: 'input.main-search__input'
+      submit:
+        by: css
+        value: 'button.main-search__button'
+      close:
+        by: css
+        value: 'button.main-search__close'
+      # The positive results page and the zero-results page share #product-grid;
+      # result cards are the theme's <product-block> custom elements. Each card
+      # has an image link (aria-hidden) plus one title link.
+      results_grid:
+        by: css
+        value: '#product-grid'
+      result_card:
+        by: css
+        value: '#product-grid > product-block'
+      result_link:
+        by: css
+        value: '#product-grid a.product-link:not([aria-hidden="true"])'
+      no_results:
+        by: css
+        value: 'main#content'
+
+  navigation:
+    # First browse card is multi-color, so the cart drawer exposes its Color
+    # row. Wedding Guest Dresses is a distinct child of the Wedding Party menu.
+    smoke_collection:
+      name: Wedding Guest Dresses
+      path: /collections/wedding-guest-dresses
+    selectors:
+      header:
+        by: css
+        value: '#pageheader'
+      desktop_menu:
+        by: css
+        value: 'ul.gm-menu.gm-menu-trigger-hover'
+      desktop_menu_item:
+        by: css
+        value: 'ul.gm-menu.gm-menu-trigger-hover > li.gm-item'
+      # Top-level Wedding Party entry; its submenu contains Wedding Guest Dresses.
+      desktop_target_parent:
+        by: css
+        value: 'ul.gm-menu.gm-menu-trigger-hover > li.gm-item > a.gm-target[href="/collections/wedding"]'
+      mobile_trigger:
+        by: css
+        value: 'button.mobile-nav-toggle[aria-label="Menu"]'
+      mobile_drawer:
+        by: css
+        value: '.mobile-navigation-drawer'
+      # Opening the drawer adds body.reveal-mobile-nav.
+      mobile_drawer_open:
+        by: css
+        value: 'body.reveal-mobile-nav'
+      mobile_menu:
+        by: css
+        value: '.mobile-navigation-drawer ul.gm-menu-mobile'
+      mobile_menu_item:
+        by: css
+        value: '.mobile-navigation-drawer ul.gm-menu-mobile > li.gm-item'
+      mobile_close:
+        by: css
+        value: '.mobile-navigation-drawer a.mobile-nav-toggle[aria-label="Close"]'
+      # Relative to mobile_menu: NavigationPage scopes this selector under
+      # primary_menu(). The top-level link becomes role=button after opening.
+      mobile_target_parent:
+        by: css
+        value: 'a.gm-target[href="/collections/wedding"][role="button"]'
+      # Relative to the active primary menu; distinct from the parent href.
+      target_collection:
+        by: css
+        value: 'a.gm-target[href="/collections/wedding-guest-dresses"]'
+
+  collection:
+    # Browse opens this collection after navigation. Symmetry omits the Color
+    # row in the cart drawer for single-color products, so keep a collection
+    # whose first card is multi-color.
+    url: /collections/wedding-guest-dresses
+    selectors:
+      product_grid:
+        by: css
+        value: '#product-grid'
+      product_card:
+        by: css
+        value: '#product-grid > product-block'
+      product_link:
+        by: css
+        value: 'a.product-link:not([aria-hidden="true"])'
+      product_title:
+        by: css
+        value: '.product-block__title'
+
+  product:
+    url: /products/a-line-princess-mother-of-the-bride-dresses-floral-dresses-v-neck-jacquard-floor-length-formal-runched-wedding-guest-dresses-mra363612
+    # Readonly Direct uses one fixed PDP.
+    direct_urls:
+      - /products/a-line-princess-mother-of-the-bride-dresses-floral-dresses-v-neck-jacquard-floor-length-formal-runched-wedding-guest-dresses-mra363612
+    # Full samples cover two product models and one sale price:
+    #   P1: standard color_variant_size_plugin (sale price)
+    #   P2: color_size_variant (native Color + native Size variants)
+    full_samples:
+      - slot: 1
+        url: /products/a-line-princess-mother-of-the-bride-dresses-floral-dresses-v-neck-short-sleeves-floor-length-elegant-satin-formal-dresses-floral-printed-dresses-with-front-split-belt-pocket-back-zipper-pleated-mra366606
+        option_model: color_variant_size_plugin
+      - slot: 2
+        url: /products/trumpet-mermaid-prom-dresses-satin-sweetheart-sleeveless-floor-length-dresses-with-corset-rhinestone-front-split-back-zipper-mraczhy-8888
+        option_model: color_size_variant
+        option_profile: native_color_size
+    option_profiles:
+      native_color_size:
+        purchase_area_selector: "form.js-product-form"
+        color_selector: '.option-selector[data-option-name="color"]'
+        color_option_selector: 'input[type="radio"]'
+        color_control_strategy: associated_label
+        size_model:
+          id: MONLAURA_NATIVE_COLOR_SIZE
+          name: MONLAURA_NATIVE_COLOR_SIZE
+          group_selector: 'fieldset.option-selector[data-option-name="size"]'
+          option_selector: 'input[type="radio"]'
+          wait_option_selector: 'input[type="radio"]'
+          control_strategy: associated_label
+          # Symmetry renders the native Size fieldset outside the ATC form;
+          # both live inside the same product-form component.
+          purchase_scope_selector: "product-form.js-product"
+    color_option_control:
+      strategy: associated_label
+    size_resolver:
+      models:
+        # Hidden radios wrap in visible <label class="style-select-item">.
+        # Options expose form=<dynamic ATC form id>, so purchase_area must be
+        # the stable form.js-product-form class selector.
+        - id: SIZE_MODEL_04
+          name: MONLAURA_ASSOCIATED_LABEL_RADIO_GROUP
+          group_selector: '.shopify-size-selector[data-size-type="general_size"]'
+          option_selector: 'input[type="radio"][name="properties[Size]"]'
+          wait_option_selector: 'input[type="radio"][name="properties[Size]"]:not([value="Custom Size"])'
+          control_strategy: associated_label
+          custom_size_value: Custom Size
+      custom_measurement:
+        id: SIZE_MODEL_03
+        name: MONLAURA_CUSTOM_MEASUREMENT_WIDGET
+        trigger_value: Custom Size
+        field_selector: '#custom-size-form input[type="number"]'
+        field_names:
+          - Bust
+          - Waist
+          - Hips
+          - Hollow to Floor
+          - Height
+    selectors:
+      purchase_area:
+        by: css
+        value: 'form.js-product-form'
+      title:
+        by: css
+        value: 'h1.product-title'
+      # .price__current carries the sale price on discounted products and the
+      # regular price otherwise.
+      price:
+        by: css
+        value: '.product-info__price .price__current:visible'
+      gallery:
+        by: css
+        value: 'media-gallery.media-gallery'
+      color:
+        by: css
+        value: '.option-selector[data-option-name="color"]'
+      add_to_cart:
+        by: css
+        value: 'form.js-product-form button[name="add"]'
+
+  cart:
+    url: /cart
+    selectors:
+      drawer:
+        by: css
+        value: 'cart-drawer.js-cart-drawer'
+      # Opening the native drawer sets the open attribute.
+      drawer_open:
+        by: css
+        value: 'cart-drawer[open]'
+      cart_item:
+        by: css
+        value: '.cart-item'
+      item_title:
+        by: css
+        value: '.cart-item__title a'
+      variant_properties:
+        by: css
+        value: '.cart-item__variant, .line-item-property'
+      # Symmetry hides .cart-item__remove inside the drawer (display:none);
+      # the visible qty minus control sets quantity=0 and removes the line when
+      # qty=1. The Full contract removes qty=1 lines only.
+      remove:
+        by: css
+        value: 'a.quantity-down'
+      quantity_input:
+        by: css
+        value: 'input.cart-item__quantity-input'
+      quantity_plus:
+        by: css
+        value: 'a.quantity-up'
+      quantity_minus:
+        by: css
+        value: 'a.quantity-down'
+      subtotal:
+        by: css
+        value: '.cart-drawer__footer .subtotal .theme-money'
+      checkout_button:
+        by: css
+        value: 'a[href="/checkout"]'
+
+  checkout:
+    selectors:
+      root:
+        by: css
+        value: 'main#checkout-main'
+      contact:
+        by: css
+        value: '#contact'
+      delivery:
+        by: css
+        value: '#deliveryAddress'
+      email:
+        by: css
+        value: '#email'
+      shipping_form:
+        by: css
+        value: '#shippingAddressForm'
+      # #express-checkout-heading was not present on the observed checkout;
+      # express payments are optional observation and are not asserted.
