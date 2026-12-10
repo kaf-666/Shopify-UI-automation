@@ -19,11 +19,11 @@
 | 目标 Collection（导航） | `Wedding Party` -> `/collections/wedding-guest-dresses`（160 个商品） |
 | Readonly Direct PDP | `/products/a-line-princess-mother-of-the-bride-dresses-floral-dresses-v-neck-jacquard-floor-length-formal-runched-wedding-guest-dresses-mra363612` |
 | Full P1 | `/products/a-line-princess-mother-of-the-bride-dresses-floral-dresses-v-neck-short-sleeves-floor-length-elegant-satin-formal-dresses-floral-printed-dresses-with-front-split-belt-pocket-back-zipper-pleated-mra366606`（促销价，`color_variant_size_plugin`） |
-| Full P2 | `/products/trumpet-mermaid-prom-dresses-satin-sweetheart-sleeveless-floor-length-dresses-with-corset-rhinestone-front-split-back-zipper-mraczhy-8888`（原生 Color+Size，`color_size_variant`） |
-| 商品选项 | P1：Color variant + `properties[Size]` 属性尺码（含 Custom Size）；P2：原生 Color + 原生 Size variant。目录中另发现 71 个原生 Color+Size 商品 |
+| Full P3 | `/products/trumpet-mermaid-prom-dresses-satin-sweetheart-sleeveless-floor-length-dresses-with-corset-rhinestone-front-split-back-zipper-mraczhy-8888`（原生 Color+Size，`color_size_variant`） |
+| 商品选项 | P1：Color variant + `properties[Size]` 属性尺码（含 Custom Size）；P3：原生 Color + 原生 Size variant。目录中另发现 71 个原生 Color+Size 商品 |
 | Collection 筛选 / 排序 | `filter-container` 存在（Price / Color）；未发现原生 `select` Sort 控件 |
 
-Symmetry 8.1.0 是 Clean Canvas 主题。页面对象大部分可以通过配置复用；差异主要集中在购物车抽屉的移除/数量接口、单色商品的变体展示、原生 Size picker 的 DOM 位置，以及搜索 predictive 建议。Full 的 P1/P2 分别覆盖 `color_variant_size_plugin` 与 `color_size_variant` 两种模型。
+Symmetry 8.1.0 是 Clean Canvas 主题。页面对象大部分可以通过配置复用；差异主要集中在购物车抽屉的移除/数量接口、单色商品的变体展示、原生 Size picker 的 DOM 位置，以及搜索 predictive 建议。Full 的 P1/P3 分别覆盖 `color_variant_size_plugin` 与 `color_size_variant` 两种模型。
 
 ## 2. 访问与反爬
 
@@ -141,7 +141,7 @@ title: Just a moment...
 | size group（属性模型） | `.shopify-size-selector[data-size-type="general_size"]` | 18 个选项（含 Custom Size） |
 | size option（属性模型） | `input[type="radio"][name="properties[Size]"]` | 隐藏 radio，外层可见 `label.style-select-item` |
 | size model（属性模型） | `SIZE_MODEL_04` / associated_label | `wait_option_selector` 排除 Custom Size |
-| native size group | `fieldset.option-selector[data-option-name="size"]` | P2 原生 Size 变体，9 个选项（US0–US16W） |
+| native size group | `fieldset.option-selector[data-option-name="size"]` | P3 原生 Size 变体，9 个选项（US0–US16W） |
 | native size option | `input[type="radio"]` | 隐藏 radio，外层可见 `label.opt-label--btn` |
 | native size model | `MONLAURA_NATIVE_COLOR_SIZE` / associated_label | `purchase_scope_selector: product-form.js-product` |
 | custom size | `#custom-size-form` | 仅属性尺码模型；选择 Custom Size 后出现 |
@@ -153,7 +153,7 @@ title: Just a moment...
 - 原生 Size picker 位于 `variant-picker` 内，和 ATC form 是 `product-form.js-product` 下的兄弟节点，不在 form 内；通过 `purchase_scope_selector` 要求 group 与 purchase area 的 `closest()` 是同一个 product-form。
 - 颜色/尺码 radio 是隐藏的，但都包在可见 `<label>` 内；`associated_label` 策略实测可选择并验证 `checked` 状态。
 - Custom Size 是属性尺码，不进入 Shopify variants；`SizeOptionResolver` 明确禁止自动选择 custom size，只验证普通尺码。
-- Full P1：促销价 `$179.99`（compare-at `$209.99`），6 个颜色，属性 Size；Full P2：常规价 `$139.99`，8 个颜色，9 个原生 Size。Readonly 仍使用 MRA363612（常规价 `$169.99`，属性 Size）。
+- Full P1：促销价 `$179.99`（compare-at `$209.99`），6 个颜色，属性 Size；Full P3：常规价 `$139.99`，8 个颜色，9 个原生 Size。Readonly 仍使用 MRA363612（常规价 `$169.99`，属性 Size）。
 
 ### 3.6 Cart
 
@@ -200,7 +200,7 @@ title: Just a moment...
 | Readonly Browse | 可支持 | Home / 导航 / Collection / 合适商品 / PDP 均通过 |
 | Full Cart | 已通过 | ATC、颜色/尺码/价格、1→2→1、Checkout 入口、移除均通过 |
 | Full Checkout | 已通过 | 核心区块、Order summary、数量/颜色/尺码/价格一致 |
-| Full 模型覆盖 | 2 种 | P1 `color_variant_size_plugin`（属性 Size）；P2 `color_size_variant`（原生 Color+Size）。`color_size_plugin` 未覆盖：plugin-color 仅出现在 Fabric Swatch，且这些商品没有 Size。 |
+| Full 模型覆盖 | 2 种 | P1 `color_variant_size_plugin`（属性 Size）；P3 `color_size_variant`（原生 Color+Size）。`color_size_plugin` 未覆盖：plugin-color 仅出现在 Fabric Swatch，且这些商品没有 Size。 |
 | Custom Size | 支持，但 smoke 不自动选择 | 属性模型的选项和 5 个测量字段存在；`SizeOptionResolver` 禁止自动选择 custom size |
 | Collection filters | 页面存在 | `filter-container`（Price / Color）；当前 smoke 未执行 |
 | Collection sort | 当前未配置 | 未发现原生 `select` Sort 控件 |
@@ -225,7 +225,7 @@ title: Just a moment...
 | #1 `20261210_133956_123471256b42` | 19/19 PASS | 19/19 PASS | **38/38 PASS** | EXPECTED=28，UNEXPECTED=0，HIGH_RISK=0，BLOCKED=0 |
 | #2 `20261210_134750_8d27d9f9ed45` | 19/19 PASS | 19/19 PASS | **38/38 PASS** | EXPECTED=28，UNEXPECTED=0，HIGH_RISK=0，BLOCKED=0 |
 
-两次 Full 均为 `TRANSACTIONAL_SAFE`，Pre-clean PASS、Cleanup PASS，Checkout 正常进入并完成核心校验。P2 在两端均实测选择原生 Color `Red` + 原生 Size `US2`，ATC、购物车与价格校验通过。
+两次 Full 均为 `TRANSACTIONAL_SAFE`，Pre-clean PASS、Cleanup PASS，Checkout 正常进入并完成核心校验。P3 在两端均实测选择原生 Color `Red` + 原生 Size `US2`，ATC、购物车与价格校验通过。
 
 ### 5.3 过程中发现的兼容点
 
@@ -243,7 +243,7 @@ Symmetry 的 `.cart-item__remove` 在抽屉内全局 `display:none`；`.cart-for
 
 #### 5.3.3 单色商品不显示 Color 行
 
-Symmetry 在购物车抽屉里对单色商品只显示 Size（或无变体行），不显示 Color。Full 的 Browse 首卡如果来自单色商品，`WSMOKE-CART-02` 会得到空 `cart_color`。解决方式是把 Browse 导航目标改为首卡为多色商品的 `Wedding Guest Dresses`；Direct P1/P2 也都是多色商品。这是配置选择，不是选择器缺陷。
+Symmetry 在购物车抽屉里对单色商品只显示 Size（或无变体行），不显示 Color。Full 的 Browse 首卡如果来自单色商品，`WSMOKE-CART-02` 会得到空 `cart_color`。解决方式是把 Browse 导航目标改为首卡为多色商品的 `Wedding Guest Dresses`；Direct P1/P3 也都是多色商品。这是配置选择，不是选择器缺陷。
 
 #### 5.3.4 原生 Size picker 在 ATC 表单之外
 
@@ -254,13 +254,13 @@ Symmetry 把 `variant-picker`（含原生 Color / Size fieldset）和 `form.js-p
 - `pages/size_option_resolver.py`：模型可选 `purchase_scope_selector`；当表单关联不成立时，要求 group 与 purchase area 的 `closest(scope)` 解析为同一个元素。
 - `pages/size_readiness_probe.py`：`SIZE_READINESS_DOM` 使用同一 scope 规则，避免 readiness 与 actual selection 行为不一致。
 - `tests/test_size_option_resolver.py`：新增“同一 product-form 接受 / 不同 product-form 拒绝”两个测试。
-- `configs/sites/monlaura.yaml`：P2 `native_color_size` profile 配置 `purchase_scope_selector: "product-form.js-product"`。
+- `configs/sites/monlaura.yaml`：P3 `native_color_size` profile 配置 `purchase_scope_selector: "product-form.js-product"`。
 
-修复后 Full P2（`color_size_variant`）在 Desktop/Mobile 均通过。
+修复后 Full P3（`color_size_variant`）在 Desktop/Mobile 均通过。
 
 #### 5.3.5 Mobile 选色瞬时重渲染
 
-早期 Full 的 Mobile P2 曾出现一次 `Locator.get_attribute: Timeout 250ms`（`DIRECT_PDP_COLOR_SELECTION_FAILURE`），截图显示 PDP 正常、颜色/尺码已选。原因是 WebKit 在选色后替换颜色子树，250ms 的原地 probe 落在 DOM 替换窗口。已给 `ProductPage.select_color()` 增加一次有界重试（300ms 后重解析）；随后连续两次 Full 均通过。该问题仍建议在 CI 稳定性观察中留意。
+早期 Full 的 Mobile P3 曾出现一次 `Locator.get_attribute: Timeout 250ms`（`DIRECT_PDP_COLOR_SELECTION_FAILURE`），截图显示 PDP 正常、颜色/尺码已选。原因是 WebKit 在选色后替换颜色子树，250ms 的原地 probe 落在 DOM 替换窗口。已给 `ProductPage.select_color()` 增加一次有界重试（300ms 后重解析）；随后连续两次 Full 均通过。该问题仍建议在 CI 稳定性观察中留意。
 
 #### 5.3.6 plugin-color 调研（未找到可用商品）
 
@@ -271,7 +271,7 @@ Symmetry 把 `variant-picker`（含原生 Color / Size fieldset）和 `form.js-p
 - 真正出现 `properties[Color]` + `.shopify-color-selector` 的只有 4 个 **Fabric Swatch**：`satin-fabric`、`chiffon-fabric`、`satin-fabric-by-the-1-2-yard`、`chiffon-fabric-by-the-1-2-yard`；
 - 这 4 个商品均没有 `properties[Size]`、`.shopify-size-selector` 或任何可见 Size 控件，不能作为 Full 的“Color+Size 双属性”样本。
 
-结论：**没有可用的 `color_size_plugin` 商品**，Monlaura Full 保持 P1 `color_variant_size_plugin` + P2 `color_size_variant` 的 2 模型覆盖；不为了凑模型再引入无 Size 的 Fabric Swatch。
+结论：**没有可用的 `color_size_plugin` 商品**，Monlaura Full 保持 P1 `color_variant_size_plugin` + P3 `color_size_variant` 的 2 模型覆盖；不为了凑模型再引入无 Size 的 Fabric Swatch。
 
 #### 5.3.7 Facebook `/tr/` beacon 302
 
@@ -303,7 +303,7 @@ Jenkins 首跑 Readonly #1 的 Mobile 阶段业务用例全部 PASS，但收尾�
 | Cloudflare 出口 | 当前本地出口 signed Playwright 可用；Jenkins/CI 出口需要实测。若出现 403 challenge，按 NAFORI 的方式做 allowlist。 |
 | 凭证过期 | `expires=2027-02-01T07:17:40Z`；到期前更新 `MONLAURA_US_SHOPIFY_*`。 |
 | 主题漂移 | Symmetry 升级可能改变 `.style-select-item`、`fieldset.option-selector`、`cart-drawer`、`body.show-search` 等；升级后复跑 Readonly/Full。 |
-| 原生 Size 作用域 | P2 依赖 `product-form.js-product` 作为共享 scope；若主题改变 variant-picker/form 的层级，需要重新确认 scope selector。 |
+| 原生 Size 作用域 | P3 依赖 `product-form.js-product` 作为共享 scope；若主题改变 variant-picker/form 的层级，需要重新确认 scope selector。 |
 | 单色商品 | 抽屉不显示 Color；Browse 必须保持首卡多色的 Collection，Direct/Full 样例也保持多色。 |
 | 抽屉 Remove | 主题隐藏 Remove；当前使用 qty=1 的减号语义。移除 qty>1 或多行时需扩展。 |
 | 自动折扣 | `First Order 10% Off` 自动生效；不要直接把 PDP 单价和 Checkout 总价做相等断言，框架使用 discounted unit/final。 |
@@ -311,7 +311,7 @@ Jenkins 首跑 Readonly #1 的 Mobile 阶段业务用例全部 PASS，但收尾�
 | Sort / Filters | `filter-container` 存在但未纳入 smoke；未发现原生 Sort select。 |
 | Mobile 颜色重渲染 | 已加一次有界重试；仍需 CI 观察是否出现 `DIRECT_PDP_COLOR_SELECTION_FAILURE`。 |
 | Checkout express | 观察到的 checkout 无 `#express-checkout-heading`；当前仅做可选观察，不配置。 |
-| 商品样本 | P1/P2 与 Browse/Search 样本 URL 为当前在售商品；下架或改 handle 后需要替换。 |
+| 商品样本 | P1/P3 与 Browse/Search 样本 URL 为当前在售商品；下架或改 handle 后需要替换。 |
 | 第三模型 | 全目录 2448 个商品中，plugin-color 只出现在 `satin-fabric` / `chiffon-fabric` 等 4 个 Fabric Swatch，且都没有 Size；没有可同时覆盖 Color+Size 属性的商品，因此 `color_size_plugin` 暂不覆盖。 |
 
 ## 7. CI 接入状态
@@ -335,7 +335,7 @@ MONLAURA 是 Shopify Symmetry 8.1.0 站点，页面结构与现有配置化页�
 
 - Readonly both：**22/22 PASS**；
 - Full both：**连续两次 38/38 PASS**，0 unexpected / high-risk mutation；
-- Full 覆盖 **2 种商品模型**：P1 `color_variant_size_plugin`（属性 Size），P2 `color_size_variant`（原生 Color+Size）；
+- Full 覆盖 **2 种商品模型**：P1 `color_variant_size_plugin`（属性 Size），P3 `color_size_variant`（原生 Color+Size）；
 - Checkout 可进入并完成核心区块、Order summary、价格/数量/颜色/尺码一致性校验；
 - 四个代码兼容点已解决：`/cart/update.js` 购物车变更响应、原生 Size picker 的共享作用域关联、Mobile 选色瞬时重渲染的有界重试、Facebook `/tr/` beacon 的非 gating 抑制；
 - 抽屉隐藏 Remove、单色商品不显示 Color 通过站点配置和样本/Collection 选择规避，后续需在 CI 稳定性观察中确认。

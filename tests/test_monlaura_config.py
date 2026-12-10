@@ -111,7 +111,7 @@ def test_monlaura_search_and_product_contract_selectors() -> None:
     assert product["size_resolver"]["models"][0]["group_selector"] == (
         '.shopify-size-selector[data-size-type="general_size"]'
     )
-    assert [sample["slot"] for sample in product["full_samples"]] == [1, 2]
+    assert [sample["slot"] for sample in product["full_samples"]] == [1, 3]
     assert [sample["option_model"] for sample in product["full_samples"]] == [
         "color_variant_size_plugin", "color_size_variant"
     ]

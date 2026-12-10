@@ -175,14 +175,15 @@ pages:
     # Readonly Direct uses one fixed PDP.
     direct_urls:
       - /products/a-line-princess-mother-of-the-bride-dresses-floral-dresses-v-neck-jacquard-floor-length-formal-runched-wedding-guest-dresses-mra363612
-    # Full samples cover two product models and one sale price:
+    # Full samples cover two product models and one sale price. Two-sample
+    # sites use slots 1 and 3 (the frozen 38-case contract).
     #   P1: standard color_variant_size_plugin (sale price)
-    #   P2: color_size_variant (native Color + native Size variants)
+    #   P3: color_size_variant (native Color + native Size variants)
     full_samples:
       - slot: 1
         url: /products/a-line-princess-mother-of-the-bride-dresses-floral-dresses-v-neck-short-sleeves-floor-length-elegant-satin-formal-dresses-floral-printed-dresses-with-front-split-belt-pocket-back-zipper-pleated-mra366606
         option_model: color_variant_size_plugin
-      - slot: 2
+      - slot: 3
         url: /products/trumpet-mermaid-prom-dresses-satin-sweetheart-sleeveless-floor-length-dresses-with-corset-rhinestone-front-split-back-zipper-mraczhy-8888
         option_model: color_size_variant
         option_profile: native_color_size
