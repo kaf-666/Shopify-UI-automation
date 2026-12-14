@@ -1,4 +1,4 @@
-﻿/* Fixed gracins/website_smoke_v1 entry. Credentials and schedule remain job-specific.
+/* Fixed gracins/website_smoke_v1 entry. Credentials and schedule remain job-specific.
  * Shared protocol: scripts/run_smoke_ci.py; Jenkins adapter: ci/smoke_pipeline.groovy.
  */
 def smokeCi
@@ -94,4 +94,3 @@ pipeline {
         }
     }
 }
-
