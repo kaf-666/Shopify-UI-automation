@@ -659,6 +659,42 @@ class CartDrawer(BasePage):
             diagnostic["quantity_click_method"] = "DOM_CLICK"
             btn.evaluate("element => element.click()")
 
+    def _wait_quantity_key_sync(
+        self,
+        index: int,
+        expected_key: Optional[str],
+        *,
+        timeout_ms: int = 10_000,
+    ) -> str:
+        """Wait for a theme row key to adopt the key returned by the change.
+
+        Some themes replace the drawer asynchronously and update the quantity
+        input's ``data-item-key`` only after that refresh. The next click uses
+        this key, so continuing with the old key silently loses the mutation.
+        Only activates when the theme exposes ``data-item-key``.
+        """
+        if not expected_key:
+            return "NOT_APPLICABLE"
+        try:
+            input_locator = self.quantity_input(index)
+            current = input_locator.get_attribute("data-item-key")
+        except Exception:
+            return "NOT_APPLICABLE"
+        if current is None:
+            return "NOT_APPLICABLE"
+        if current == expected_key:
+            return "MATCH"
+        deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+        while time.monotonic() < deadline:
+            self.page.wait_for_timeout(100)
+            try:
+                current = self.quantity_input(index).get_attribute("data-item-key")
+            except Exception:
+                continue
+            if current == expected_key:
+                return "MATCH"
+        return "TIMEOUT"
+
     def _click_quantity_control(self, btn, index: int, before: str) -> None:
         """等待 cart change/update response，并记录不改变业务行为的数量时间线。"""
         started = time.perf_counter()
@@ -751,6 +787,11 @@ class CartDrawer(BasePage):
                             key: target.get(key) for key in ("key", "variant_id", "quantity")
                         }
                         diagnostic["response_target_line_quantity"] = target.get("quantity")
+                        expected_key = target.get("key")
+                else:
+                    expected_key = None
+            else:
+                expected_key = None
 
             record("quantity_after_change_response")
             record_replacement("input_replaced_after_change_response")
@@ -761,6 +802,9 @@ class CartDrawer(BasePage):
             self._wait_quantity_change(index, before)
             record("quantity_after_change_wait")
             record_replacement("input_replaced_after_change_wait")
+            diagnostic["quantity_key_sync"] = self._wait_quantity_key_sync(
+                index, expected_key
+            )
         finally:
             if before_handle is not None:
                 before_handle.dispose()

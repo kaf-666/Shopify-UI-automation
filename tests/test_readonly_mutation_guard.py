@@ -595,6 +595,7 @@ def test_transactional_policy_ignores_paypal_csp_report() -> None:
         "/api/collect",
         "/api/event/collect",
         "/cdn-cgi/rum",
+        "/cdn-cgi/challenge-platform/h/b/jsd/oneshot/9bc446e81c12/0.8220438071834393:1797089718:opaque/0123456789abcdef",
     ],
 )
 def test_transactional_policy_ignores_first_party_platform_telemetry(path: str) -> None:

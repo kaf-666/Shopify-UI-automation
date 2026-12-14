@@ -10,7 +10,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ADAPTER = (PROJECT_ROOT / "ci/smoke_pipeline.groovy").read_text(encoding="utf-8")
 ENTRIES = [(site, suite, f"Jenkinsfile.{mode}{suffix}")
            for site, suffix in [("mondressy", ""), ("lavetir", ".lavetir"), ("shirees", ".shirees"),
-                                ("nafori", ".nafori"), ("monlaura", ".monlaura")]
+                                ("nafori", ".nafori"), ("monlaura", ".monlaura"), ("gracins", ".gracins")]
            for mode, suite in [("readonly", "website_smoke_readonly_v1"), ("full", "website_smoke_v1")]]
 
 
@@ -67,8 +67,8 @@ def test_entry_keeps_parameters_schedule_stage_names_and_operational_options(sit
 
 
 def test_adapter_accepts_every_fixed_site():
-    assert "['mondressy', 'lavetir', 'shirees', 'nafori', 'monlaura']" in ADAPTER
-    assert "/mondressy|lavetir|shirees|nafori|monlaura/" in ADAPTER
+    assert "['mondressy', 'lavetir', 'shirees', 'nafori', 'monlaura', 'gracins']" in ADAPTER
+    assert "/mondressy|lavetir|shirees|nafori|monlaura|gracins/" in ADAPTER
 
 
 def test_adapter_preserves_smoke_failure_status_and_archive_before_acknowledgement():

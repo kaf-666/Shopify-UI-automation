@@ -235,6 +235,47 @@ class BrowserRuntime:
             raise RuntimeError("; ".join(errors))
 
 
+def install_blocking_overlay_handler(page: Page, site_config: Optional[dict]) -> None:
+    """Dismiss a site-declared first-visit overlay before an action is blocked.
+
+    The optional selector is declared at
+    ``pages.home.selectors.blocking_overlay_dismiss`` and must resolve to the
+    overlay's real close control. Installing it on the page (rather than on a
+    single page object) covers later same-tab navigations, because storefront
+    themes commonly schedule the offer only after the first Home render.
+    """
+    pages = (site_config or {}).get("pages") or {}
+    home = pages.get("home") or {}
+    selectors = home.get("selectors") or {}
+    entry = selectors.get("blocking_overlay_dismiss")
+    if not isinstance(entry, dict):
+        return
+    by = str(entry.get("by") or "css").strip().lower()
+    value = str(entry.get("value") or "").strip()
+    if by != "css" or not value:
+        return
+
+    dismiss = page.locator(value).first
+
+    def _dismiss() -> None:
+        # Activate the offer app's own close control directly. A real pointer
+        # click can be intercepted by a search dialog or another overlay layer;
+        # the app's React/Polymer click handler still needs the native click.
+        try:
+            page.evaluate(
+                """selector => {
+                    const el = document.querySelector(selector);
+                    if (el) el.click();
+                }""",
+                value,
+            )
+        except Exception:
+            # A later action will surface a real blocking overlay if one exists.
+            return
+
+    page.add_locator_handler(dismiss, _dismiss)
+
+
 def create_browser(
     viewport: str,
     settings: Optional[dict] = None,
@@ -323,6 +364,7 @@ def create_browser(
 
         page = context.new_page()
         page.set_default_timeout(PAGE_NAV_TIMEOUT_MS)
+        install_blocking_overlay_handler(page, site_config)
         return BrowserRuntime(
             viewport=viewport_key,
             engine=engine,
