@@ -262,13 +262,7 @@ def install_blocking_overlay_handler(page: Page, site_config: Optional[dict]) ->
         # click can be intercepted by a search dialog or another overlay layer;
         # the app's React/Polymer click handler still needs the native click.
         try:
-            page.evaluate(
-                """selector => {
-                    const el = document.querySelector(selector);
-                    if (el) el.click();
-                }""",
-                value,
-            )
+            dismiss.evaluate("el => el.click()")
         except Exception:
             # A later action will surface a real blocking overlay if one exists.
             return

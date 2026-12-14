@@ -101,12 +101,18 @@ class SearchPage(BasePage):
 
     def _dismiss_blocking_overlay(self) -> None:
         """Use an optional real close control when a marketing modal blocks entry."""
-        if not (self.page_config().get("selectors") or {}).get("blocking_overlay_dismiss"):
+        selector = ((self.page_config().get("selectors") or {}).get(
+            "blocking_overlay_dismiss"
+        ) or {}).get("value")
+        if not selector:
             return
         dismiss = self.locator("blocking_overlay_dismiss").first
         if dismiss.count() and dismiss.is_visible():
-            dismiss.click(timeout=3_000)
-            expect(dismiss).not_to_be_visible(timeout=3_000)
+            # Activate the app's own close handler without a synthetic pointer
+            # click. On mobile the navigation is a light-dismiss popover:
+            # clicking outside it (even the modal close button) closes the
+            # drawer and makes the search input non-editable for the next step.
+            dismiss.evaluate("el => el.click()")
 
     # ------------------------------------------------------------------ 状态
     def is_open(self) -> bool:
@@ -558,7 +564,18 @@ class SearchPage(BasePage):
             raise RuntimeError("Search input not visible")
         if not inp.is_enabled():
             raise RuntimeError("Search input not enabled")
-        inp.focus()
-        focused = inp.evaluate("el => document.activeElement === el")
-        if not focused:
-            raise RuntimeError("Search input not focusable")
+        # A first-visit marketing overlay can appear after the drawer opens and
+        # steal focus from the search input. Dismiss it through its real control,
+        # then retry focus briefly; the drawer animation can also finish late.
+        for attempt in range(3):
+            try:
+                self._dismiss_blocking_overlay()
+            except Exception:
+                # The overlay may already be closing or the control may be
+                # transiently covered; the focus retry remains authoritative.
+                pass
+            inp.focus()
+            if inp.evaluate("el => document.activeElement === el"):
+                return
+            self.page.wait_for_timeout(250)
+        raise RuntimeError("Search input not focusable")

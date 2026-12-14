@@ -114,6 +114,9 @@ def test_gracins_search_and_product_contract_selectors() -> None:
     assert search["selectors"]["result_link"]["value"] == (
         '#searchResultsWrapper a[href*="/products/"]'
     )
+    assert search["selectors"]["blocking_overlay_dismiss"]["value"] == (
+        ".react-responsive-modal-modal .ecomsend__Modal__CloseButton"
+    )
 
     assert product["selectors"]["purchase_area"]["value"] == (
         "form.product_form.js-prod-form-submit"
