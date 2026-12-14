@@ -360,7 +360,7 @@ Full both 为 `TRANSACTIONAL_SAFE`，Pre-clean PASS、Cleanup PASS，Checkout �
 | 筛选 / 排序 | 页面未发现可用控件；当前 smoke 不覆盖。 |
 | Checkout express | 观察到 `#express-checkout-heading`，但当前不点击快捷支付；仅做可选观察。 |
 
-## 8. 结论与下一步
+## 8. 结论
 
 GRACINS 是 Shopify + Mr Parker 12.0.1 站点，页面结构与现有配置化页面对象兼容。最终配置下：
 
@@ -371,12 +371,23 @@ GRACINS 是 Shopify + Mr Parker 12.0.1 站点，页面结构与现有配置化�
 - Checkout 可进入并完成核心区块、Order summary、价格/数量/颜色/尺码一致性校验；
 - 兼容修改已覆盖 EcomSend 弹窗、Cloudflare JSD、Shop 登录 iframe、document 超时、购物车数量 key 同步和隐藏残留行。
 
-下一步（未执行）：
+## 9. CI 接入状态
 
-1. 将 `gracins` 加入 `scripts/run_smoke_ci.py` 的 `SITES`，新增 `Jenkinsfile.readonly.gracins` / `Jenkinsfile.full.gracins`，并在 Jenkins 配置 `GRACINS_US_SHOPIFY_*` 凭据。
-2. 在 README 站点表、CI 测试和稳定性流程中登记 Gracins。
-3. feature branch 首跑 Readonly/Full，确认 Jenkins 出口的 Cloudflare JSD 行为，再切回 `*/main`。
-4. 观察至少一次完整 Readonly/both 和两次连续 Full/both 的 CI 稳定性；重点关注 Mobile Search 焦点和数量 key 同步。
+1. **代码与配置**：已提交到 `feat/gracins-ci-onboarding`，PR **#45**。
+   - `scripts/run_smoke_ci.py` 的 `SITES` 已加入 `gracins`，Full 启用 `--traffic-inventory`；
+   - 已新增 `Jenkinsfile.readonly.gracins` / `Jenkinsfile.full.gracins`；
+   - `ci/smoke_pipeline.groovy` 已接受 `gracins`；
+   - README / `docs/smoke-ci.md` / CI 测试已更新。
+2. **Jenkins 凭据**：`GRACINS_US_SHOPIFY_SIGNATURE`、`GRACINS_US_SHOPIFY_SIGNATURE_INPUT`、`GRACINS_US_SHOPIFY_SIGNATURE_AGENT` 已存在。
+3. **Jenkins 任务（已创建，待启用）**：
+   - `Gracins - Website Smoke - Full`：`Jenkinsfile.full.gracins`，`H 21 * * *`，`SMOKE_VIEWPORT` 可选 both/desktop/mobile；
+   - `Gracins - Website Smoke - Readonly`：`Jenkinsfile.readonly.gracins`，`H 4-23/4 * * *`，`SMOKE_VIEWPORT` 可选 both/desktop/mobile；
+   - 两个任务当前指向 `*/main`，在 PR 合并前暂时禁用，避免读取 main 上尚不存在的 Jenkinsfile。
+4. **待完成**：
+   - Framework CI（PR #45）通过；
+   - feature branch 首跑 Readonly/Full，确认 Jenkins 出口的 Cloudflare JSD 行为；
+   - 合并 PR 后切回/启用 `*/main`；
+   - 观察至少一次完整 Readonly/both 和连续 Full/both 的 CI 稳定性，重点关注 Mobile Search 焦点、数量 key 同步和慢出口 readiness。
 
 ## 附录：站点配置
 
