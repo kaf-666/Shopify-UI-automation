@@ -1,6 +1,6 @@
 # Shopify UI Automation
 
-Shopify / DTC UI automation for **Mondressy, Lavetir, Shirees, Nafori and Monlaura**. Each site
+Shopify / DTC UI automation for **Mondressy, Lavetir, Shirees, Nafori, Monlaura and Gracins**. Each site
 supports two independent production contracts:
 
 | Contract | Per viewport / both | Behavior | CLI |
@@ -38,7 +38,14 @@ viewthrough-to-1p family additionally requires an identical numeric ad ID.
 An unsigned Meta/Facebook `POST https://www.facebook.com/tr/` beacon redirect
 back to the exact same `/tr/` path is aborted as
 `FACEBOOK_TRACKING_RETURN_READ_SUPPRESSED`; other Facebook paths and hosts stay
-closed.
+closed. A first-party Cloudflare JSD script redirect from
+`/cdn-cgi/challenge-platform/scripts/jsd/main.js` to its exact same-origin
+versioned copy is released back to the browser and audited as
+`CLOUDFLARE_CHALLENGE_SCRIPT_REDIRECT_RELEASED`, non-gating; the JSD oneshot
+POSTs are non-business telemetry. Shopify's first-party
+`/services/login_with_shop/` Shop auth frame is sent without signing headers
+and handled by the browser. Signed document fetches use the 45-second
+navigation budget; other signed requests keep the 15-second budget.
 During intentional browser disposal, in-flight passive asset reads (including
 first-party `/cdn/` resources and the first-party Shopify web-pixel sandbox
 document) may be canceled without gating the run. Non-navigation GET/HEAD reads
@@ -88,6 +95,7 @@ existing credentials into the process environment or Jenkins credentials binding
 | Shirees | `SHIREES_US_SHOPIFY_` |
 | Nafori | `NAFORI_US_SHOPIFY_` |
 | Monlaura | `MONLAURA_US_SHOPIFY_` |
+| Gracins | `GRACINS_US_SHOPIFY_` |
 
 Each prefix requires `SIGNATURE`, `SIGNATURE_INPUT`, `SIGNATURE_AGENT`. Values,
 cookies and signing keys must never be committed or printed. Nafori's Cloudflare
@@ -98,7 +106,10 @@ redirects are handled by the boundary described above. Proxy defaults to off;
 optional settings are `SHOPIFY_PROXY_SERVER`, `SHOPIFY_PROXY_USERNAME`,
 `SHOPIFY_PROXY_PASSWORD`, and `SHOPIFY_PROXY_ENABLED`. Keep values external.
 Profiles declare suite capabilities, navigation and supported product options;
-validation rejects unsupported configurations before creating a browser.
+validation rejects unsupported configurations before creating a browser. An
+optional `pages.home.selectors.blocking_overlay_dismiss` names a first-visit
+marketing overlay's real close control; the runtime installs one page-level
+handler so a later search, navigation or ATC gesture dismisses it first.
 
 ## Run storefront smoke
 
@@ -108,9 +119,10 @@ python scripts/run_website_smoke_readonly_v1.py --site lavetir --viewport both
 python scripts/run_website_smoke_readonly_v1.py --site shirees --viewport mobile
 python scripts/run_website_smoke_v1.py --site nafori --viewport both
 python scripts/run_website_smoke_v1.py --site monlaura --viewport both
+python scripts/run_website_smoke_v1.py --site gracins --viewport both
 ```
 
-Both CLIs accept `--site mondressy|lavetir|shirees|nafori|monlaura` and
+Both CLIs accept `--site mondressy|lavetir|shirees|nafori|monlaura|gracins` and
 `--viewport both|desktop|mobile`; viewport defaults to `both`, omitted site uses
 `settings.default_site`. Explicit `--run-id` must be unique. CI also supplies
 `--run-context`, reserved before smoke. Existing run directories are never reused.
@@ -181,7 +193,7 @@ case counts, failures, BLOCKED dependency chains, diagnostics, evidence availabi
 and lifecycle/audit state. Local reports say `LOCAL_UNVALIDATED`; omitted local
 commit/build metadata is `UNKNOWN`, not inferred from another run.
 
-The ten formal CI jobs reserve `artifacts/ci/<run_id>/run_context.json`. Results
+The twelve formal CI jobs reserve `artifacts/ci/<run_id>/run_context.json`. Results
 carry the exact suite/site/run/SHA/job/build/viewport identity. Schema, stability
 and publication consume that explicit path, never latest-file selection. CI
 rebuilds the summary from validated frozen results and publishes only:
@@ -223,10 +235,10 @@ is provided. That compatibility mode is not used by CI.
 
 ## Jenkins jobs and schedules
 
-The ten enabled formal jobs under `Monitoring / Shopify / UI automation` track
+The twelve enabled formal jobs under `Monitoring / Shopify / UI automation` track
 `*/main`. This table records job UI verification on **2026-10-19** for the first
-six jobs, **2026-12-07** for the Nafori entries, and **2026-12-10** for the
-Monlaura entries. Expressions
+six jobs, **2026-12-07** for the Nafori entries, **2026-12-10** for the
+Monlaura entries, and **2026-12-14** for the Gracins entries. Expressions
 use the Jenkins scheduler's configured timezone, not the reader's local timezone;
 `H` is Jenkins' stable hashed offset. Recheck UI after operational changes.
 
@@ -242,6 +254,8 @@ use the Jenkins scheduler's configured timezone, not the reader's local timezone
 | Nafori - Website Smoke - Readonly | `Jenkinsfile.readonly.nafori` | 22 | `H 3-23/4 * * *` | None |
 | Monlaura - Website Smoke - Full | `Jenkinsfile.full.monlaura` | 38 | `H 19 * * *` | Full/both |
 | Monlaura - Website Smoke - Readonly | `Jenkinsfile.readonly.monlaura` | 22 | `H 2-23/4 * * *` | None |
+| Gracins - Website Smoke - Full | `Jenkinsfile.full.gracins` | 44 | `H 21 * * *` | Full/both |
+| Gracins - Website Smoke - Readonly | `Jenkinsfile.readonly.gracins` | 22 | `H 4-23/4 * * *` | None |
 
 All expose `SMOKE_VIEWPORT=both|desktop|mobile`; each binds only its own three
 credential IDs above. Lavetir Readonly alone defines source cron and optional
@@ -251,7 +265,7 @@ The plain `Jenkinsfile` is retired and fails with `LEGACY_PIPELINE_DISABLED`;
 migrate jobs to a fixed site entry above. `Jenkinsfile.smoke-integration-manual`
 remains a separate manual legacy pilot. Old pilot descriptions do not define current schedules.
 
-The ten thin entries load `ci/smoke_pipeline.groovy` and delegate fixed steps to
+The twelve thin entries load `ci/smoke_pipeline.groovy` and delegate fixed steps to
 `scripts/run_smoke_ci.py`: checkout → environment/dependencies → prepare → browsers
 → static → runtime contract → signed access → smoke → secret → schema → publication.
 Smoke failure is preserved while gates and post actions continue. Unix/Windows

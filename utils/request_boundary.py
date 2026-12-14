@@ -22,6 +22,11 @@ REDIRECTS = {301, 302, 303, 307, 308}
 SIGNATURE_NAMES = {"signature", "signature-input", "signature-agent"}
 PASSIVE_RESOURCES = {"script", "stylesheet", "image", "font", "media", "manifest", "texttrack"}
 PASSIVE_PATH_PREFIXES = ("/cdn/",)
+# Signed first-party transport uses route.fetch, so its timeout must cover the
+# page's own navigation budget. Storefront documents can be slower than
+# subresources behind an edge; subresources keep the shorter bound.
+TRANSPORT_TIMEOUT_MS = 15_000
+DOCUMENT_TRANSPORT_TIMEOUT_MS = 45_000
 # Shopify's first-party telemetry endpoints are not business writes. A driver
 # cancellation while fulfilling one of these responses must not turn a passed
 # suite into a runtime failure.
@@ -49,6 +54,21 @@ MEASUREMENT_HOSTS = {"google.com", "www.google.com", "www.googleadservices.com"}
 FACEBOOK_TRACKING_HOSTS = {"facebook.com", "www.facebook.com"}
 FACEBOOK_TRACKING_PATH = "/tr/"
 STOREFRONT_READ_PATH = re.compile(r"/(?:|search/?|products/[A-Za-z0-9-]+/?|collections/[A-Za-z0-9-]+(?:/products/[A-Za-z0-9-]+)?/?)")
+# Shop's embedded account iframe starts at this first-party service endpoint
+# and then crosses to shop.app. It is a third-party auth frame, not storefront
+# content, so storefront bot-auth signing headers must not be attached.
+SHOP_SERVICE_PATH_PREFIXES = ("/services/login_with_shop/",)
+
+
+def is_shop_service_request(url):
+    """Recognize the first-party Shopify service endpoints used by Shop embeds."""
+    try:
+        parsed = urlsplit(url)
+        return (parsed.scheme == "https" and not parsed.username and not parsed.password
+                and parsed.port in {None, 443}
+                and any(parsed.path.startswith(prefix) for prefix in SHOP_SERVICE_PATH_PREFIXES))
+    except (ValueError, TypeError, AttributeError):
+        return False
 
 
 def transport_error_kind(exc):
@@ -58,10 +78,23 @@ def transport_error_kind(exc):
     message = str(exc)
     for text, kind in (("Request context disposed", "REQUEST_CONTEXT_DISPOSED"),
                        ("Target page, context or browser has been closed", "TARGET_CLOSED"),
-                       ("Context closed", "CONTEXT_CLOSED")):
+                       ("Context closed", "CONTEXT_CLOSED"),
+                       ("Route.fetch: Timeout", "FETCH_TIMEOUT"),
+                       ("net::ERR_ABORTED", "NET_ABORTED"),
+                       ("net::ERR_", "NET_ERROR")):
         if text in message:
             return kind
     return "OTHER_PLAYWRIGHT_ERROR"
+
+
+def request_transport_timeout_ms(request) -> int:
+    """Give main documents the page navigation budget; bound other requests."""
+    try:
+        if request.resource_type == "document" or request.is_navigation_request():
+            return DOCUMENT_TRANSPORT_TIMEOUT_MS
+    except Exception:
+        pass
+    return TRANSPORT_TIMEOUT_MS
 
 
 def _measurement_endpoint(url, paths):
@@ -139,6 +172,43 @@ def is_verified_facebook_tracking_return(request, status, target):
                 and not source.username and not source.password
                 and not dest.username and not dest.password and not dest.fragment
                 and source.path == dest.path == FACEBOOK_TRACKING_PATH
+                and len(target) <= 16384
+                and not any(ord(c) <= 32 or ord(c) == 127 for c in target))
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+CLOUDFLARE_CHALLENGE_SCRIPT_PATH = re.compile(
+    r"^/cdn-cgi/challenge-platform/scripts/jsd/main\.js$"
+)
+CLOUDFLARE_CHALLENGE_SCRIPT_TARGET = re.compile(
+    r"^/cdn-cgi/challenge-platform/h/[A-Za-z0-9]+/scripts/jsd/[A-Za-z0-9]+/main\.js$"
+)
+
+
+def is_verified_cloudflare_challenge_script_return(request, status, target):
+    """Recognize Cloudflare's own JS-detection script version redirect.
+
+    The page itself is a normal 200 storefront document. Cloudflare's injected
+    JSD script is served from ``/cdn-cgi/challenge-platform/scripts/jsd/main.js``
+    and redirects once to a versioned copy on the same host. It is a passive
+    script, not storefront data or a business navigation. The caller releases
+    only this verified 302 to the browser so the detection runtime can complete;
+    the business cases still assert the rendered page.
+    """
+    try:
+        source, dest = urlsplit(request.url), urlsplit(target)
+        return (request.method == "GET" and status in REDIRECTS
+                and request.resource_type == "script"
+                and not request.is_navigation_request()
+                and source.scheme == dest.scheme == "https"
+                and source.hostname == dest.hostname
+                and source.port in {None, 443} and dest.port in {None, 443}
+                and not source.username and not source.password
+                and not dest.username and not dest.password and not dest.fragment
+                and source.query == dest.query
+                and CLOUDFLARE_CHALLENGE_SCRIPT_PATH.fullmatch(source.path) is not None
+                and CLOUDFLARE_CHALLENGE_SCRIPT_TARGET.fullmatch(dest.path) is not None
                 and len(target) <= 16384
                 and not any(ord(c) <= 32 or ord(c) == 127 for c in target))
     except (ValueError, TypeError, AttributeError):
@@ -399,7 +469,7 @@ class RequestBoundary:
     def _new_bridge_context(self):
         return self.context.browser.new_context(service_workers="block")
 
-    def _reject(self, route, code, *, target=None, status=None, gating=True):
+    def _reject(self, route, code, *, target=None, status=None, gating=True, abort=True):
         if gating:
             self.failures.append(code)
         request = route.request
@@ -433,7 +503,8 @@ class RequestBoundary:
             # Preserve the blocked-response signal. A synthetic 2xx can make
             # localization clients replace the live document with empty HTML.
             # The initial POST's real cookie updates remain in the shared jar.
-            route.abort()
+            if abort:
+                route.abort()
             return
         try:
             main_navigation = request.is_navigation_request() and request.frame.parent_frame is None
@@ -473,6 +544,8 @@ class RequestBoundary:
         request = route.request
         policy = self.access_policy
         signed = policy is not None and policy._host_allowed(request.url)
+        if signed and is_shop_service_request(request.url):
+            signed = False
         clean = {k: v for k, v in request.headers.items() if k.lower() not in SIGNATURE_NAMES}
         if policy is not None:
             policy.stats["injected" if signed else "untouched"] += 1
@@ -488,7 +561,8 @@ class RequestBoundary:
         response = None
         transport_phase = "FETCH"
         try:
-            response = route.fetch(headers=headers, max_redirects=0, max_retries=0, timeout=15000)
+            response = route.fetch(headers=headers, max_redirects=0, max_retries=0,
+                                   timeout=request_transport_timeout_ms(request))
             transport_phase = "RESPONSE"
             if response.status not in REDIRECTS:
                 route.fulfill(response=response)
@@ -538,6 +612,18 @@ class RequestBoundary:
             ):
                 self._reject(route, "FACEBOOK_TRACKING_RETURN_READ_SUPPRESSED",
                              target=target, status=response.status, gating=False)
+                return
+            if signed and is_verified_cloudflare_challenge_script_return(
+                request, response.status, target
+            ):
+                # Cloudflare's JSD script must be allowed to load its versioned
+                # copy so the detection runtime completes normally. This is a
+                # passive script redirect; the browser follows it to the same
+                # origin and the storefront business cases still assert content.
+                self._reject(route, "CLOUDFLARE_CHALLENGE_SCRIPT_REDIRECT_RELEASED",
+                             target=target, status=response.status, gating=False,
+                             abort=False)
+                route.fulfill(status=response.status, headers=response.headers, body=b"")
                 return
             if not signed and (is_verified_conversion_return(request, response.status, target)
                                or is_verified_private_click_return(request, response.status, target)):

@@ -1,0 +1,360 @@
+# GRACINS storefront profile (research draft, 2026-12-12).
+#
+# Platform: Shopify, Mr Parker 12.0.1 (theme id 170595057753,
+# theme_store_id 567)
+# Shop: gbxacw-ir.myshopify.com
+# Access: signed Shopify web-bot-auth headers. Unsigned HTTP/browser requests
+# also returned 200 during local research, but the signed request profile is
+# kept for CI consistency and edge-policy safety.
+#
+# Validation:
+#   python scripts/validate_site_config.py --site gracins
+#   python scripts/validate_site_access.py --site gracins --viewport both
+schema_version: 1
+site: gracins
+base_url: "https://www.gracins.com"
+
+capabilities:
+  suites:
+    website_smoke_readonly_v1: true
+    website_smoke_v1: true
+  navigation:
+    desktop: mega_menu_hover
+    mobile: drawer_accordion
+  collection:
+    product_cards: true
+    filters: false
+    sort: false
+  product:
+    color: true
+    size: true
+    custom_size: true
+
+access:
+  mode: signed_request
+  source: env
+  env:
+    Signature: GRACINS_US_SHOPIFY_SIGNATURE
+    Signature-Input: GRACINS_US_SHOPIFY_SIGNATURE_INPUT
+    Signature-Agent: GRACINS_US_SHOPIFY_SIGNATURE_AGENT
+  allowed_hosts:
+    - gracins.com
+    - www.gracins.com
+
+pages:
+  home:
+    url: /
+    selectors:
+      logo:
+        by: css
+        value: '#logo a:visible'
+      search:
+        desktop:
+          by: css
+          value: 'header button.header-search__trigger:visible'
+        mobile:
+          # Mobile search lives inside the navigation drawer; SearchPage
+          # opens the drawer through this entry.
+          by: css
+          value: 'button[aria-label="Open navigation"]:visible'
+      cart:
+        by: css
+        value: 'button[aria-label="Open cart"]:visible'
+      # EcomSend schedules a first-visit 10% offer on the Home page about
+      # 6.6s after load. A page-level locator handler clicks this real close
+      # control before a navigation/search/ATC gesture can be intercepted.
+      blocking_overlay_dismiss:
+        by: css
+        value: '.react-responsive-modal-modal .ecomsend__Modal__CloseButton'
+
+  search:
+    url: /search
+    # Keep authority/root routing strict while tolerating URL decorations
+    # added by the theme's search form.
+    home_query_policy: configured_root_with_home_controls
+    smoke_query: dress
+    submit_strategy: enter
+    entry_strategy:
+      desktop: direct_trigger
+      mobile: navigation_drawer
+    no_results_text: No results.
+    selectors:
+      container:
+        desktop:
+          by: css
+          value: 'dialog#header-search-panel'
+        mobile:
+          by: css
+          value: '#slideout-mobile-navigation'
+      open_state:
+        desktop:
+          by: css
+          value: 'dialog#header-search-panel[open]'
+        mobile:
+          by: css
+          value: '#slideout-mobile-navigation:popover-open'
+      input:
+        desktop:
+          by: css
+          value: '.header-search__input'
+        mobile:
+          by: css
+          value: '#search-mobile-navigation'
+      close:
+        desktop:
+          by: css
+          value: '.header-search__close'
+        mobile:
+          by: css
+          value: '#slideout-mobile-navigation button[aria-label="Close navigation"]'
+      predictive_results:
+        desktop:
+          by: css
+          value: '.header-search__results'
+        mobile:
+          by: css
+          value: '#predictive-search'
+      predictive_product:
+        desktop:
+          by: css
+          value: '.header-search__results a[href*="/products/"]'
+        mobile:
+          by: css
+          value: '#predictive-search a[href*="/products/"]'
+      # The positive and zero-result pages share #searchResultsWrapper.
+      results_grid:
+        by: css
+        value: '#searchResultsWrapper'
+      result_card:
+        by: css
+        value: '#searchResultsWrapper .product-index'
+      result_link:
+        by: css
+        value: '#searchResultsWrapper a[href*="/products/"]'
+      no_results:
+        by: css
+        value: '#searchResultsWrapper'
+
+  navigation:
+    smoke_collection:
+      name: Prom Dresses
+      path: /collections/prom-dresses
+    selectors:
+      header:
+        by: css
+        value: 'header.header__wrapper'
+      desktop_menu:
+        by: css
+        value: 'header ul.gm-menu.gm-menu-trigger-hover'
+      desktop_menu_item:
+        by: css
+        value: 'header ul.gm-menu.gm-menu-trigger-hover > li.gm-item'
+      # Occasion is a mega-menu parent; Prom Dresses is its direct child.
+      desktop_target_parent:
+        by: css
+        value: 'header ul.gm-menu.gm-menu-trigger-hover > li.gm-item > a.gm-target[href="/collections/occassion-dresses"]'
+      mobile_trigger:
+        by: css
+        value: 'button[aria-label="Open navigation"]:visible'
+      mobile_drawer:
+        by: css
+        value: '#slideout-mobile-navigation'
+      mobile_drawer_open:
+        by: css
+        value: '#slideout-mobile-navigation:popover-open'
+      # Globo replaces the server-rendered mobile menu with this click menu.
+      mobile_menu:
+        by: css
+        value: '#slideout-mobile-navigation ul.gm-menu.gm-menu-mobile'
+      mobile_menu_item:
+        by: css
+        value: '#slideout-mobile-navigation ul.gm-menu.gm-menu-mobile > li.gm-item'
+      mobile_close:
+        by: css
+        value: '#slideout-mobile-navigation button[aria-label="Close navigation"]'
+      # Scoped under mobile_menu by NavigationPage. The retractor is the
+      # accordion toggle; clicking the parent anchor would navigate.
+      mobile_target_parent:
+        by: css
+        value: 'span.gm-retractor[aria-label="Occasion submenu"]'
+      target_collection:
+        by: css
+        value: 'a[title="Prom Dresses"][href="/collections/prom-dresses"]'
+
+  collection:
+    url: /collections/prom-dresses
+    selectors:
+      product_grid:
+        by: css
+        value: '#main-collection-product-grid'
+      product_card:
+        by: css
+        value: '#main-collection-product-grid .product-index'
+      product_link:
+        by: css
+        value: 'a.js-product--details-link'
+      product_title:
+        by: css
+        value: 'a.js-product--details-link'
+
+  product:
+    url: /products/tulle-a-line-spaghetti-straps-prom-dresses-sequin-embroidery-tiered-evening-gowns-gracz2633
+    # The image-heavy PDP occasionally needs more than 15s to hydrate its
+    # variant controls behind the signed edge transport. Keep a bounded 30s
+    # route budget so a slow edge does not turn into a false readiness failure.
+    readiness_timeout_ms: 30000
+    # Readonly Direct uses one fixed PDP. This sample is multi-color and has
+    # the plugin Size model (properties[Size]) plus Custom Size.
+    direct_urls:
+      - /products/tulle-a-line-spaghetti-straps-prom-dresses-sequin-embroidery-tiered-evening-gowns-gracz2633
+    # Three models are available on this store:
+    #   P1: native Color + plugin Size (sale price)
+    #   P2: plugin Color + plugin Size (properties[Color] + properties[Size])
+    #   P3: native Color + native Size
+    full_samples:
+      - slot: 1
+        url: /products/tulle-a-line-spaghetti-straps-prom-dresses-sequin-embroidery-tiered-evening-gowns-gracz2633
+        option_model: color_variant_size_plugin
+      - slot: 2
+        url: /products/romantic-floral-embellished-strapless-corset-mini-dress-soft-solid-fabric-structured-boned-bust-short-floral-appliques-sweetheart-neck-homecoming-dresses-gra0k1180138
+        option_model: color_size_plugin
+        option_profile: plugin_color_size
+      - slot: 3
+        url: /products/dazzling-mermaid-halter-floor-length-prom-dresses-with-beaded-graczj2683
+        option_model: color_size_variant
+        option_profile: native_color_size
+    option_profiles:
+      plugin_color_size:
+        purchase_area_selector: "form.product_form.js-prod-form-submit"
+        # This product has a single native Color placeholder plus the visible
+        # properties[Color] fabric picker; the line item carries both Color and
+        # Size properties.
+        color_selector: '.shopify-color-selector[data-color-type="fabric"]'
+        color_option_selector: 'input[type="radio"][name="properties[Color]"]'
+        color_control_strategy: associated_label
+        size_model:
+          id: GRACINS_PLUGIN_COLOR_SIZE
+          name: GRACINS_PLUGIN_COLOR_SIZE
+          group_selector: '.shopify-size-selector[data-size-type="general_size"]'
+          option_selector: 'input[type="radio"][name="properties[Size]"]'
+          wait_option_selector: 'input[type="radio"][name="properties[Size]"]:not([value="Custom Size"])'
+          control_strategy: associated_label
+          purchase_scope_selector: 'div.product__section-content'
+      native_color_size:
+        purchase_area_selector: "form.product_form.js-prod-form-submit"
+        color_selector: '.product__variants-swatches .swatches__container[data-option-index="1"]'
+        color_option_selector: 'input[type="radio"][name="color"]'
+        color_control_strategy: associated_label
+        size_model:
+          id: GRACINS_NATIVE_COLOR_SIZE
+          name: GRACINS_NATIVE_COLOR_SIZE
+          group_selector: '.swatches__container[data-option-index="2"]'
+          option_selector: 'input[type="radio"][name="size"]'
+          wait_option_selector: 'input[type="radio"][name="size"]'
+          control_strategy: associated_label
+          # The native Size picker and the ATC form are sibling forms inside
+          # the same product content block.
+          purchase_scope_selector: 'div.product__section-content'
+    color_option_control:
+      strategy: associated_label
+    size_resolver:
+      models:
+        # Hidden property radios wrapped by visible label.style-select-item.
+        # The radios' form attribute points at the ATC form.
+        - id: SIZE_MODEL_04
+          name: GRACINS_ASSOCIATED_LABEL_RADIO_GROUP
+          group_selector: '.shopify-size-selector[data-size-type="general_size"]'
+          option_selector: 'input[type="radio"][name="properties[Size]"]'
+          wait_option_selector: 'input[type="radio"][name="properties[Size]"]:not([value="Custom Size"])'
+          control_strategy: associated_label
+          custom_size_value: Custom Size
+      custom_measurement:
+        id: SIZE_MODEL_03
+        name: GRACINS_CUSTOM_MEASUREMENT_WIDGET
+        trigger_value: Custom Size
+        field_selector: '#custom-size-form input[type="number"]'
+        field_names:
+          - Bust
+          - Waist
+          - Hips
+          - Hollow to Floor
+          - Height
+    selectors:
+      purchase_area:
+        by: css
+        value: 'form.product_form.js-prod-form-submit'
+      title:
+        by: css
+        value: 'h1.product-title'
+      # Sale and non-sale products both exist; prefer the sale item and fall
+      # back to the regular price.
+      price:
+        by: css
+        value: '#product-price .price-item--sale, #product-price .price-item--regular'
+      gallery:
+        by: css
+        value: '.product__section-images'
+      color:
+        by: css
+        value: '.product__variants-swatches .swatches__container[data-option-index="1"]'
+      add_to_cart:
+        by: css
+        value: '#addToCart'
+
+  cart:
+    url: /cart
+    selectors:
+      drawer:
+        by: css
+        value: '#slideout-ajax-cart'
+      drawer_open:
+        by: css
+        value: '#slideout-ajax-cart[open]'
+      cart_item:
+        by: css
+        value: '.ajax-cart__cart-item:visible'
+      item_title:
+        by: css
+        value: '.ajax-cart__title a'
+      variant_properties:
+        by: css
+        value: '.ajax-cart__cart-variants'
+      remove:
+        by: css
+        value: 'li.ajax-cart__item-remove.js-cart-remove'
+      quantity_input:
+        by: css
+        value: '.ajax-cart__qty-input'
+      quantity_plus:
+        by: css
+        value: '.ajax-cart__qty-control--up'
+      quantity_minus:
+        by: css
+        value: '.ajax-cart__qty-control--down'
+      subtotal:
+        by: css
+        value: '.ajax-cart__final-details .subtotal .js-cart-subtotal'
+      checkout_button:
+        by: css
+        value: 'input#checkout'
+
+  checkout:
+    selectors:
+      root:
+        by: css
+        value: 'main#checkout-main'
+      contact:
+        by: css
+        value: '#contact'
+      delivery:
+        by: css
+        value: '#deliveryAddress'
+      email:
+        by: css
+        value: '#email'
+      shipping_form:
+        by: css
+        value: '#shippingAddressForm'
+      express:
+        by: css
+        value: '#express-checkout-heading'

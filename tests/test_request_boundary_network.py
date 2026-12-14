@@ -454,6 +454,88 @@ def test_facebook_tracking_return_requires_exact_beacon_shape():
     )
 
 
+def test_shop_service_bridge_requests_are_not_signed():
+    from utils.request_boundary import is_shop_service_request
+
+    assert is_shop_service_request(
+        "https://www.gracins.com/services/login_with_shop/authorize?flow=embed"
+    )
+    assert is_shop_service_request(
+        "https://www.gracins.com/services/login_with_shop/buyer/callback?token=opaque"
+    )
+    assert not is_shop_service_request("https://www.gracins.com/services/other")
+    assert not is_shop_service_request("https://shop.app/accounts/pre_auth")
+
+
+def test_request_transport_timeout_gives_documents_the_navigation_budget():
+    from types import SimpleNamespace
+    from utils.request_boundary import (
+        DOCUMENT_TRANSPORT_TIMEOUT_MS,
+        TRANSPORT_TIMEOUT_MS,
+        request_transport_timeout_ms,
+    )
+
+    assert request_transport_timeout_ms(
+        SimpleNamespace(resource_type="document", is_navigation_request=lambda: True)
+    ) == DOCUMENT_TRANSPORT_TIMEOUT_MS
+    assert request_transport_timeout_ms(
+        SimpleNamespace(resource_type="image", is_navigation_request=lambda: False)
+    ) == TRANSPORT_TIMEOUT_MS
+
+
+def test_cloudflare_challenge_script_return_requires_exact_shape():
+    from types import SimpleNamespace
+    from utils.request_boundary import (
+        is_verified_cloudflare_challenge_script_return,
+    )
+
+    source = (
+        "https://www.gracins.com/cdn-cgi/challenge-platform/scripts/jsd/main.js"
+        "?ray=a68ddfbd5f5aca4b"
+    )
+    target = (
+        "https://www.gracins.com/cdn-cgi/challenge-platform/h/b/scripts/jsd/"
+        "9bc446e81c12/main.js?ray=a68ddfbd5f5aca4b"
+    )
+    request = SimpleNamespace(
+        url=source,
+        method="GET",
+        resource_type="script",
+        is_navigation_request=lambda: False,
+    )
+    assert is_verified_cloudflare_challenge_script_return(request, 302, target)
+    assert not is_verified_cloudflare_challenge_script_return(request, 200, target)
+    assert not is_verified_cloudflare_challenge_script_return(
+        request, 302, target.replace("?ray=", "?ray=other-")
+    )
+    assert not is_verified_cloudflare_challenge_script_return(
+        request, 302, "https://cdn.example.com" + target.split("www.gracins.com", 1)[1]
+    )
+    assert not is_verified_cloudflare_challenge_script_return(
+        SimpleNamespace(
+            url=source,
+            method="POST",
+            resource_type="script",
+            is_navigation_request=lambda: False,
+        ),
+        302,
+        target,
+    )
+    assert not is_verified_cloudflare_challenge_script_return(
+        SimpleNamespace(
+            url=source,
+            method="GET",
+            resource_type="document",
+            is_navigation_request=lambda: False,
+        ),
+        302,
+        target,
+    )
+    assert not is_verified_cloudflare_challenge_script_return(
+        request, 302, target.replace("/scripts/jsd/", "/scripts/other/")
+    )
+
+
 def test_subresource_redirect_fails_without_sending_next_hop(context, servers):
     origin, seen = servers
     transport = boundary(context, origin)
