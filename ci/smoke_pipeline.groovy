@@ -137,6 +137,37 @@ def publish() {
         }
         archiveArtifacts artifacts: "artifacts/ci/${env.CI_RUN_ID}/publication-failure.json", allowEmptyArchive: false, fingerprint: false
         archiveArtifacts artifacts: "artifacts/ci/${env.CI_RUN_ID}/summary.html", allowEmptyArchive: false, fingerprint: false
+    } finally {
+        notifyResult()
+    }
+}
+
+def notifyResult() {
+    // Same recipient as the Uptime Check shared library defaultAlertTo.
+    def alertTo = 'kongaofei@lingrongkeji.com'
+    def current = "${currentBuild.currentResult ?: ''}"
+    def previous = "${currentBuild.previousBuild?.result ?: ''}"
+    def failed = current == 'FAILURE' && previous != 'FAILURE'
+    def recovered = current == 'SUCCESS' && (previous == 'FAILURE' || previous == 'UNSTABLE')
+    if (!failed && !recovered) { return }
+
+    def job = env.JOB_BASE_NAME ?: env.JOB_NAME
+    def state = failed ? '异常' : '恢复'
+    def icon = failed ? '❌' : '✅'
+    try {
+        emailext(
+            subject: "${icon} UI 自动化${state} - ${job}",
+            body: """<p><b>状态：</b>${state}</p>
+<p><b>Job：</b>${env.JOB_NAME}</p>
+<p><b>Build：</b><a href="${env.BUILD_URL}">#${env.BUILD_NUMBER}</a></p>
+<p><b>站点 / 套件 / 视口：</b>${env.CI_SITE ?: '-'} / ${env.CI_SUITE ?: '-'} / ${env.CI_VIEWPORT ?: '-'}</p>
+<p><b>Commit：</b>${env.GIT_COMMIT_SHA ?: '-'}</p>
+<p><b>最后阶段：</b>${env.CI_LAST_STEP ?: '-'}</p>""",
+            to: alertTo,
+            mimeType: 'text/html; charset=UTF-8'
+        )
+    } catch (Exception ignored) {
+        echo 'WARN: UI automation notification failed'
     }
 }
 
