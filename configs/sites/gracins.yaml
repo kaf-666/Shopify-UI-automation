@@ -134,6 +134,12 @@ pages:
       no_results:
         by: css
         value: '#searchResultsWrapper'
+      # The Home first-visit EcomSend offer can appear while the mobile search
+      # drawer is open and steal focus. Reuse its real close control for search
+      # entry and input validation.
+      blocking_overlay_dismiss:
+        by: css
+        value: '.react-responsive-modal-modal .ecomsend__Modal__CloseButton'
 
   navigation:
     smoke_collection:

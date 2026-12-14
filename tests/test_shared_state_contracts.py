@@ -113,6 +113,41 @@ def test_optional_predictive_ui_does_not_delay_enter_readiness() -> None:
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_search_input_validation_dismisses_a_focus_stealing_overlay(engine) -> None:
+    config = deepcopy(load_site_config("gracins"))
+    config["pages"]["search"]["selectors"]["input"] = {
+        "by": "css", "value": "#search-mobile-navigation"
+    }
+    config["pages"]["search"]["selectors"]["blocking_overlay_dismiss"] = {
+        "by": "css", "value": "#close"
+    }
+    playwright = sync_playwright().start()
+    browser = getattr(playwright, engine).launch(headless=True)
+    try:
+        page = browser.new_page()
+        page.set_content('''
+            <div id="modal" style="position:fixed;inset:0;z-index:99;background:white">
+              <button id="close" onclick="this.parentElement.remove()">No, thanks</button>
+            </div>
+            <input id="search-mobile-navigation">
+            <script>
+              document.addEventListener('focusin', event => {
+                if (document.querySelector('#modal') && event.target.id !== 'close') {
+                  document.querySelector('#close').focus();
+                }
+              });
+            </script>
+        ''')
+        search = SearchPage(page, config, "mobile")
+        search.validate_input_usable()
+        assert page.locator("#modal").count() == 0
+        assert page.evaluate("() => document.activeElement && document.activeElement.id") == "search-mobile-navigation"
+    finally:
+        browser.close()
+        playwright.stop()
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
 @pytest.mark.parametrize("appear_ms", [0, 250, None])
 def test_optional_overlay_is_closed_with_its_real_control_before_search_entry(engine, appear_ms) -> None:
     config = deepcopy(load_site_config("mondressy"))
