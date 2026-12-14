@@ -379,15 +379,16 @@ GRACINS 是 Shopify + Mr Parker 12.0.1 站点，页面结构与现有配置化�
    - `ci/smoke_pipeline.groovy` 已接受 `gracins`；
    - README / `docs/smoke-ci.md` / CI 测试已更新。
 2. **Jenkins 凭据**：`GRACINS_US_SHOPIFY_SIGNATURE`、`GRACINS_US_SHOPIFY_SIGNATURE_INPUT`、`GRACINS_US_SHOPIFY_SIGNATURE_AGENT` 已存在。
-3. **Jenkins 任务（已创建，待启用）**：
+3. **Jenkins 任务（已创建并完成 feature branch 首跑）**：
    - `Gracins - Website Smoke - Full`：`Jenkinsfile.full.gracins`，`H 21 * * *`，`SMOKE_VIEWPORT` 可选 both/desktop/mobile；
    - `Gracins - Website Smoke - Readonly`：`Jenkinsfile.readonly.gracins`，`H 4-23/4 * * *`，`SMOKE_VIEWPORT` 可选 both/desktop/mobile；
-   - 两个任务当前指向 `*/main`，在 PR 合并前暂时禁用，避免读取 main 上尚不存在的 Jenkinsfile。
-4. **待完成**：
-   - Framework CI（PR #45）通过；
-   - feature branch 首跑 Readonly/Full，确认 Jenkins 出口的 Cloudflare JSD 行为；
-   - 合并 PR 后切回/启用 `*/main`；
-   - 观察至少一次完整 Readonly/both 和连续 Full/both 的 CI 稳定性，重点关注 Mobile Search 焦点、数量 key 同步和慢出口 readiness。
+   - feature branch 首跑：Readonly **#1 SUCCESS（22/22）**，Full **#1 SUCCESS（44/44，mutation PASS）**；
+   - Framework CI PR-45 **#3 PASS**；
+   - 两个任务当前指向 `*/feat/gracins-ci-onboarding`，合并 PR 后切回 `*/main` 并保持启用。
+4. **后续**：
+   - 合并 PR #45，切回 `*/main`；
+   - 观察 main 上的 Readonly/Full 定时运行，重点确认 Jenkins 出口的 Cloudflare JSD 行为、Mobile Search 焦点、数量 key 同步和慢出口 readiness；
+   - 按项目稳定性规则保留完整 Readonly/both 和连续 Full/both 基线。
 
 ## 附录：站点配置
 
