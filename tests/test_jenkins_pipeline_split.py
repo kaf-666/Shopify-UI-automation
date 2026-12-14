@@ -88,6 +88,17 @@ def test_adapter_preserves_smoke_failure_status_and_archive_before_acknowledgeme
     assert 'env["CI_STEP_' not in ADAPTER
 
 
+def test_adapter_notifies_on_failure_and_recovery_to_uptime_recipient():
+    assert "kongaofei@lingrongkeji.com" in ADAPTER
+    assert "emailext(" in ADAPTER
+    assert "currentBuild.previousBuild?.result" in ADAPTER
+    assert "def failed = current == 'FAILURE' && previous != 'FAILURE'" in ADAPTER
+    assert "def recovered = current == 'SUCCESS' && (previous == 'FAILURE' || previous == 'UNSTABLE')" in ADAPTER
+    publish = ADAPTER[ADAPTER.index("def publish()"):ADAPTER.index("def notifyResult()")]
+    assert "notifyResult()" in publish
+    assert "mimeType: 'text/html; charset=UTF-8'" in ADAPTER
+
+
 def test_adapter_keeps_both_platforms_and_does_not_interpolate_user_parameters_into_shell():
     assert "isUnix()" in ADAPTER and "return sh(" in ADAPTER and "return bat(" in ADAPTER
     assert ".venv/bin/python" in ADAPTER
