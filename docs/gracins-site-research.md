@@ -3,7 +3,7 @@
 - 调研日期：2026-12-12 ~ 2026-12-13
 - 目标站点：<https://www.gracins.com/>
 - 调研范围：只读 DOM / 页面能力 / 访问策略 / 本地 Readonly 与 Full 试跑 / 配置与兼容性修复
-- 结论：**GRACINS 可接入。最终配置下 Readonly both 22/22 PASS，Full both 44/44 PASS；0 unexpected / high-risk mutation。** Full 已覆盖 3 种商品模型：P1 `color_variant_size_plugin`、P2 `color_size_plugin`、P3 `color_size_variant`。已发现并处理四个主要兼容点：Home 首访 EcomSend 优惠弹窗、Cloudflare JSD 脚本 302、Shop 登录 iframe 跨域跳转、购物车数量变更后的行 key 异步刷新；另将购物车已移除但隐藏残留的行按 `:visible` 计数。当前只完成本地配置与试跑，尚未接入 Jenkins/CI。
+- 结论：**GRACINS 可接入。最终配置下 Readonly both 22/22 PASS，Full both 44/44 PASS；0 unexpected / high-risk mutation。** Full 已覆盖 3 种商品模型：P1 `color_variant_size_plugin`、P2 `color_size_plugin`、P3 `color_size_variant`。已发现并处理四个主要兼容点：Home 首访 EcomSend 优惠弹窗、Cloudflare JSD 脚本 302、Shop 登录 iframe 跨域跳转、购物车数量变更后的行 key 异步刷新；另将购物车已移除但隐藏残留的行按 `:visible` 计数。已通过 PR **#45** 接入 Jenkins/CI；PR **#46** 修复移动端搜索抽屉打开时首访 EcomSend 弹窗抢占焦点导致的 `Search input not focusable`，main 上 Readonly **22/22**、Full **44/44** 通过。
 
 ## 1. 站点概况
 
@@ -246,12 +246,12 @@ EcomSend 弹窗约在 Home DOM 完成后 **6.6s** 出现，会拦截搜索、导
 
 Full both 为 `TRANSACTIONAL_SAFE`，Pre-clean PASS、Cleanup PASS，Checkout 正常进入并完成核心校验。
 
-在加入 P2 前，曾出现两次 Desktop Full 的 P1/Search-04 readiness 超时；定位为该站点在当前出口下偶尔需要 >15s 才能完成 PDP variant 控件 hydration（`initial` 阶段本身可占 12–15s）。已通过站点级 `pages.product.readiness_timeout_ms: 30000` 保留有界余量；设置后 Desktop 连续通过 22/22，Full both 44/44。另有一次 Mobile Full 首跑 `WSMOKE-SEARCH-01` 出现瞬时 `Search input not focusable`，同配置重跑通过；CI 稳定性观察时继续留意。
+在加入 P2 前，曾出现两次 Desktop Full 的 P1/Search-04 readiness 超时；定位为该站点在当前出口下偶尔需要 >15s 才能完成 PDP variant 控件 hydration（`initial` 阶段本身可占 12–15s）。已通过站点级 `pages.product.readiness_timeout_ms: 30000` 保留有界余量；设置后 Desktop 连续通过 22/22，Full both 44/44。另有一次 Mobile Full 首跑 `WSMOKE-SEARCH-01` 出现瞬时 `Search input not focusable`，后续在 Jenkins Readonly **#3** 复现并定位：Home 首访 EcomSend 弹窗在移动搜索抽屉打开后出现并抢占焦点；搜索页关闭弹窗时使用真实指针点击，而移动导航是 light-dismiss popover，点击弹窗外区域会连抽屉一起关闭，输入框隐藏后 `fill()` 报 `element is not visible`。已由 PR **#46** 改为元素级 DOM click，并在焦点校验前关闭弹窗、短暂重试；main 上 Readonly **#5** 22/22、Full **#3** 44/44 通过。
 
 ### 5.3 离线回归
 
-- `python -m pytest -q`：**1444 passed, 3 skipped**（核心兼容修改后）。
-- `tests/test_gracins_config.py`：6 passed（含 P2 `color_size_plugin` 与 30s readiness 契约）。
+- `python -m pytest -q`：**1444 passed, 3 skipped**（PR #45 时核心兼容修改后）；PR #46 新增 2 个 focus/overlay 参数化用例，Framework CI branch 与 PR-merge 均 PASS。
+- `tests/test_gracins_config.py`：6 passed（含 P2 `color_size_plugin`、30s readiness 与搜索弹窗 close selector 契约）。
 - 站点配置静态校验：`SITE_CONFIG_VALIDATION PASS site=gracins schema_version=1`。
 - 站点访问校验：PASS（desktop + mobile）。
 
@@ -264,7 +264,9 @@ Full both 为 `TRANSACTIONAL_SAFE`，Pre-clean PASS、Cleanup PASS，Checkout �
 处理：
 - `configs/sites/gracins.yaml` 在 `pages.home.selectors.blocking_overlay_dismiss` 配置 `.react-responsive-modal-modal .ecomsend__Modal__CloseButton`。
 - `utils/browser.py` 新增 `install_blocking_overlay_handler()`，在 `create_browser()` 创建 page 后安装 locator handler。
-- Handler 使用 `page.evaluate()` 触发关闭按钮的原生 DOM click，而不是 Playwright 真实指针 click；真实 click 可能被搜索对话框或其它顶层 overlay 拦截，DOM click 能触发 EcomSend 的 React 关闭逻辑。
+- Handler 使用元素级 `locator.evaluate("el => el.click()")` 触发关闭按钮的原生 DOM click，而不是 Playwright 真实指针 click；真实 click 可能被搜索对话框或其它顶层 overlay 拦截，DOM click 能触发 EcomSend 的 React 关闭逻辑。
+- 搜索页在 `pages.search.selectors.blocking_overlay_dismiss` 复用同一关闭控件；`SearchPage._dismiss_blocking_overlay()` 同样使用 DOM click。移动导航是 light-dismiss popover，真实指针点击弹窗外区域会连搜索抽屉一起关闭，导致后续输入框不可见。
+- `SearchPage.validate_input_usable()` 在焦点校验前先关闭抢焦点的弹窗，并在 drawer 动画未结束时短暂重试 focus。
 - 该能力只在配置了该 selector 的站点启用，不影响现有站点。
 
 ### 6.2 Cloudflare JSD 脚本重定向
@@ -343,14 +345,14 @@ Full both 为 `TRANSACTIONAL_SAFE`，Pre-clean PASS、Cleanup PASS，Checkout �
 
 | 项 | 需要确认 / 风险 |
 | --- | --- |
-| Jenkins / CI 接入 | 尚未把 gracins 加入 `run_smoke_ci.py` 的 `SITES`、Jenkinsfile 或 Jenkins 任务；需按现有站点流程补齐。 |
+| Jenkins / CI 接入 | 已完成：PR #45 加入 `run_smoke_ci.py`、Jenkinsfile 和 Jenkins 任务；PR #45/#46 合并后两个任务跟踪 `*/main` 并启用，main 上 Readonly #5 22/22、Full #3 44/44 通过。 |
 | Cloudflare 出口 | 本地 signed 访问通过；Jenkins/CI 出口需实测，若出现 challenge 再按站点策略处理。 |
 | 凭证过期 | `expires=2027-02-01T07:18:09Z`；到期前更新 `GRACINS_US_SHOPIFY_*`。 |
 | Cloudflare JSD 规则 | 当前只放行固定的 JSD main.js → 版本化路径；Cloudflare 改路径/版本格式时需复核。 |
 | document 45s 超时 | 提高 CI 单请求容忍时间；若 Jenkins 出口更慢，可能需要继续评估，但不应无限放大。 |
 | PDP readiness 30s | Gracins 站点级 `pages.product.readiness_timeout_ms: 30000`；慢出口下 P1/P2 初次 hydration 可能占用 15–25s。若 CI 仍然慢，需要进一步优化 signed asset 传输，而不是无限加大超时。 |
 | Home 弹窗 | EcomSend 可能改 class/按钮结构；selector 失效时 Home/Search/Browse 会被拦截。 |
-| Mobile 抽屉焦点 | 曾出现一次 `Search input not focusable`，重跑通过；CI 中继续观察。 |
+| Mobile 抽屉焦点 | Jenkins Readonly #3 曾复现 `Search input not focusable`：EcomSend 弹窗抢焦点，关闭按钮的真实指针点击又触发抽屉 light-dismiss。PR #46 改为元素级 DOM click，并在焦点校验前关闭弹窗、短暂重试；main Readonly #5 / Full #3 通过，仍纳入稳定性观察。 |
 | 数量 key 同步 | 当前等待最多 10s；若主题改为不更新 `data-item-key`，会退化为 `NOT_APPLICABLE`，需要重新确认。测试侧同步不修复真实用户快速连点的主题竞态。 |
 | 页面重量 / 弱网 | 本地冷启动 Desktop 约 10.4MB/639 资源、Mobile 约 3.4MB/365 资源；Fast 3G 模拟 load ≈32s。真实弱网/低端设备用户可能明显感到慢，建议站点侧做性能预算、图片/第三方脚本优化。 |
 | 自动折扣 | 购物车自动折扣会变化（`$25 Off on $189+` / `$50 Off on $349+`）；价格断言按 discounted unit/final 处理，不应改回硬编码。 |
@@ -373,21 +375,21 @@ GRACINS 是 Shopify + Mr Parker 12.0.1 站点，页面结构与现有配置化�
 
 ## 9. CI 接入状态
 
-1. **代码与配置**：已提交到 `feat/gracins-ci-onboarding`，PR **#45**。
+1. **代码与配置**：PR **#45** 已合并（`4f889a7`）；搜索弹窗焦点修复 PR **#46** 已合并（`ed390f2`）。
    - `scripts/run_smoke_ci.py` 的 `SITES` 已加入 `gracins`，Full 启用 `--traffic-inventory`；
    - 已新增 `Jenkinsfile.readonly.gracins` / `Jenkinsfile.full.gracins`；
    - `ci/smoke_pipeline.groovy` 已接受 `gracins`；
    - README / `docs/smoke-ci.md` / CI 测试已更新。
 2. **Jenkins 凭据**：`GRACINS_US_SHOPIFY_SIGNATURE`、`GRACINS_US_SHOPIFY_SIGNATURE_INPUT`、`GRACINS_US_SHOPIFY_SIGNATURE_AGENT` 已存在。
-3. **Jenkins 任务（已创建并完成 feature branch 首跑）**：
+3. **Jenkins 任务（跟踪 `*/main`，保持启用）**：
    - `Gracins - Website Smoke - Full`：`Jenkinsfile.full.gracins`，`H 21 * * *`，`SMOKE_VIEWPORT` 可选 both/desktop/mobile；
    - `Gracins - Website Smoke - Readonly`：`Jenkinsfile.readonly.gracins`，`H 4-23/4 * * *`，`SMOKE_VIEWPORT` 可选 both/desktop/mobile；
    - feature branch 首跑：Readonly **#1 SUCCESS（22/22）**，Full **#1 SUCCESS（44/44，mutation PASS）**；
-   - Framework CI PR-45 **#3 PASS**；
-   - 两个任务当前指向 `*/feat/gracins-ci-onboarding`，合并 PR 后切回 `*/main` 并保持启用。
+   - main 首跑：Readonly **#2 SUCCESS（22/22）**，Full **#2 SUCCESS（44/44）**；
+   - PR #46 修复后：Readonly **#5 SUCCESS（22/22）**，Full **#3 SUCCESS（44/44）**，publication ACKNOWLEDGED；
+   - Framework CI：PR #45、PR #46 的 branch 与 PR-merge 均 PASS。
 4. **后续**：
-   - 合并 PR #45，切回 `*/main`；
-   - 观察 main 上的 Readonly/Full 定时运行，重点确认 Jenkins 出口的 Cloudflare JSD 行为、Mobile Search 焦点、数量 key 同步和慢出口 readiness；
+   - 观察 `*/main` 上的 Readonly/Full 定时运行，重点确认 Jenkins 出口的 Cloudflare JSD 行为、Mobile Search 焦点、数量 key 同步和慢出口 readiness；
    - 按项目稳定性规则保留完整 Readonly/both 和连续 Full/both 基线。
 
 ## 附录：站点配置
