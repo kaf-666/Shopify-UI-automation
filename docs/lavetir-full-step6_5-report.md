@@ -1,5 +1,8 @@
 # Step 6.5 — Lavetir Full validation record
 
+> **Retired 2026-12-15.** Lavetir moved to a self-hosted storefront and is no
+> longer an active Shopify UI automation target. This document is historical.
+
 This record captures the local Step 6.5 gates completed on the
 `feat/multi-site-pilot` worktree. It does not claim a merge, a Jenkins run, or
 a scheduled observation that was not executed from this environment.

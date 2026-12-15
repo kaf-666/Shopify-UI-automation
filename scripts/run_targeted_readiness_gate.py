@@ -118,7 +118,7 @@ def _run_many(site: str, journey: str, count: int) -> list[dict]:
 
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Targeted Mobile PDP readiness gate")
-    parser.add_argument("--site", default="lavetir")
+    parser.add_argument("--site", default="mondressy")
     parser.add_argument("--search-runs", type=int, default=10)
     parser.add_argument("--direct-runs", type=int, default=5)
     args = parser.parse_args(list(argv) if argv is not None else None)

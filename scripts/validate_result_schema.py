@@ -69,6 +69,9 @@ VALID_CASE_STATUSES = {"PASS", "FAIL", "BLOCKED"}
 VALID_BASE_STATUSES = {"PASS", "FAIL", "BLOCKED"}
 VALID_EVIDENCE_TYPES = {
     "screenshot",
+    "failure_packet",
+    "failure_dom",
+    "failure_trace",
     "search_home_url_diagnostic",
     "quantity_timeline",
 }
@@ -78,6 +81,8 @@ _CAPTURE_WRITE_ERROR_RE = re.compile(
 )
 _SAFE_CAPTURE_ERROR_LITERALS = {
     "SCREENSHOT_CAPTURE_FAILED",
+    "FAILURE_PACKET_CAPTURE_FAILED",
+    "FAILURE_DOM_CAPTURE_FAILED",
     # Historical runners wrote this fixed, non-sensitive message.
     "screenshot capture failed",
 }
@@ -300,6 +305,9 @@ def _expected_evidence_path(
         return None
     suffix = {
         "screenshot": "-failure.png",
+        "failure_packet": "-failure.json",
+        "failure_dom": "-failure.html",
+        "failure_trace": "-trace.zip",
         "search_home_url_diagnostic": "-search-home-url.json",
         "quantity_timeline": "-quantity-timeline.json",
     }.get(evidence_type)

@@ -39,7 +39,7 @@ def test_target_matrix_selects_only_its_cli_config_viewport_and_current_paths(mo
     runner = "run_website_smoke_v1.py" if suite == "website_smoke_v1" else "run_website_smoke_readonly_v1.py"
     expected = [f"scripts/{runner}", "--site", site, "--viewport", viewport, "--run-id", context["identity"]["run_id"],
                 "--run-context", context["context_path"]]
-    if suite == "website_smoke_v1" and site in {"lavetir", "shirees", "nafori", "monlaura", "gracins"}:
+    if suite == "website_smoke_v1" and site in {"shirees", "nafori", "monlaura", "gracins"}:
         expected += ["--traffic-inventory"]
     assert calls[4] == expected
     assert calls[5] == ["scripts/validate_ci_safe_outputs.py", "--run-context", context["context_path"]]
@@ -136,14 +136,6 @@ def test_failed_gate_does_not_release_publication(monkeypatch, tmp_path, gate):
     with pytest.raises(runs.RunContextError, match="GATES_INCOMPLETE"):
         ci.run_step("publish", workspace=tmp_path, environ={**environment(context), gate: "FAIL"})
     assert not (tmp_path / context["publish_dir"]).exists()
-
-
-def test_variant_diagnostic_is_lavetir_readonly_only():
-    args = ci.Target("lavetir", "website_smoke_readonly_v1", "both").commands("variant-diagnostic")
-    assert args == [["scripts/diagnose_variant_stability.py", "--site", "lavetir", "--viewport", "mobile",
-                     "--entry", "search", "--query", "dress", "--observe-ms", "5000"]]
-    with pytest.raises(runs.RunContextError):
-        ci.Target("shirees", "website_smoke_v1", "both").commands("variant-diagnostic")
 
 
 def test_child_execution_keeps_arguments_literal_on_the_current_platform(tmp_path):

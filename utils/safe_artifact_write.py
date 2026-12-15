@@ -16,11 +16,17 @@ from pathlib import Path, PureWindowsPath
 
 from utils.result import ResultWriteError
 
-TEXT_PATHS = {"summary.html", "summary.css", "traffic/requests.jsonl", "traffic/summary.txt"}
+TEXT_PATHS = {
+    "summary.html", "summary.css", "junit.xml",
+    "traffic/requests.jsonl", "traffic/summary.txt",
+}
 JSON_PATHS = {"results.json", "desktop/cart-cleanup.json", "mobile/cart-cleanup.json",
               "run_context.json", "stability_record.json", "publication.json", "summary.json",
               "traffic/summary.json", "traffic/blocking-summary.json"}
 EVIDENCE_PATH = re.compile(r"(?:desktop|mobile)/[A-Z0-9][A-Z0-9-]{0,99}-failure\.png")
+FAILURE_JSON_PATH = re.compile(r"(?:desktop|mobile)/[A-Z0-9][A-Z0-9-]{0,99}-failure\.json")
+FAILURE_HTML_PATH = re.compile(r"(?:desktop|mobile)/[A-Z0-9][A-Z0-9-]{0,99}-failure\.html")
+FAILURE_TRACE_PATH = re.compile(r"(?:desktop|mobile)/[A-Z0-9][A-Z0-9-]{0,99}-trace\.zip")
 
 
 def _ordinary(path, *, directory=False):
@@ -60,13 +66,17 @@ def write_run_json(data, run_root, relative):
 
 
 def write_run_text(text, run_root, relative):
-    if relative not in TEXT_PATHS or not isinstance(text, str):
+    if not isinstance(text, str) or not (
+        relative in TEXT_PATHS or FAILURE_HTML_PATH.fullmatch(relative)
+    ):
         raise ResultWriteError("ARTIFACT_WRITE_REJECTED")
     _write_run(text, run_root, relative, text_mode=True)
 
 
 def write_run_bytes(data, run_root, relative):
-    if not isinstance(relative, str) or not EVIDENCE_PATH.fullmatch(relative) or not isinstance(data, bytes):
+    if not isinstance(relative, str) or not isinstance(data, bytes):
+        raise ResultWriteError("ARTIFACT_WRITE_REJECTED")
+    if not (EVIDENCE_PATH.fullmatch(relative) or FAILURE_TRACE_PATH.fullmatch(relative)):
         raise ResultWriteError("ARTIFACT_WRITE_REJECTED")
     _write_run(data, run_root, relative, binary_mode=True)
 
@@ -78,9 +88,13 @@ def _write_run(data, run_root, relative, *, text_mode=False, binary_mode=False):
         win = PureWindowsPath(relative)
         if (not isinstance(relative, str) or rel.is_absolute() or win.is_absolute()
                 or win.drive or "\\" in relative or ".." in rel.parts
-                or not ((text_mode and relative in TEXT_PATHS)
-                        or (binary_mode and EVIDENCE_PATH.fullmatch(relative))
-                        or (not text_mode and not binary_mode and relative in JSON_PATHS))):
+                or not ((text_mode and (relative in TEXT_PATHS
+                                        or FAILURE_HTML_PATH.fullmatch(relative)))
+                        or (binary_mode and (EVIDENCE_PATH.fullmatch(relative)
+                                             or FAILURE_TRACE_PATH.fullmatch(relative)))
+                        or (not text_mode and not binary_mode and (
+                            relative in JSON_PATHS
+                            or FAILURE_JSON_PATH.fullmatch(relative))))):
             raise ValueError
         payload = (data if binary_mode else (data if text_mode else json.dumps(
             data, ensure_ascii=False, indent=2)).encode("utf-8"))

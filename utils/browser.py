@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from urllib.parse import urlsplit
 from dataclasses import dataclass
 from pathlib import Path
@@ -182,6 +183,7 @@ class BrowserRuntime:
     access_policy: Optional[SiteAccessPolicy] = None
     site_name: str = ""
     site_config: Optional[dict] = None
+    diagnostics: Optional[object] = None
 
     def metadata(self) -> dict:
         """真实 runtime metadata，供结果 JSON / console 使用。"""
@@ -204,9 +206,65 @@ class BrowserRuntime:
             metadata["request_boundary"] = boundary.summary()
         return metadata
 
+    def _trace_enabled(self) -> bool:
+        return str(os.environ.get("SHOPIFY_TRACE_ON_FAILURE", "0")).strip() == "1"
+
+    def begin_case_trace(self, case_id: str) -> bool:
+        """Start a Playwright trace chunk for one Case when explicitly enabled."""
+        if not self._trace_enabled() or getattr(self, "_trace_active", False):
+            return False
+        try:
+            self.context.tracing.start(
+                name=case_id,
+                screenshots=True,
+                snapshots=True,
+                sources=False,
+            )
+            self._trace_active = True
+            return True
+        except Exception:
+            return False
+
+    def end_case_trace(self, case_id: str, artifact_dir: Path,
+                       viewport: str, *, keep: bool) -> Optional[str]:
+        """Stop the current trace; retain a sanitized archive only on failure."""
+        if not getattr(self, "_trace_active", False):
+            return None
+        self._trace_active = False
+        temp_path = None
+        try:
+            if not keep:
+                self.context.tracing.stop()
+                return None
+            handle = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+            temp_path = handle.name
+            handle.close()
+            self.context.tracing.stop(path=temp_path)
+            data = Path(temp_path).read_bytes()
+            from utils.trace_sanitize import sanitize_trace_zip
+            from utils.safe_artifact_write import write_run_bytes
+            cleaned = sanitize_trace_zip(data)
+            relative = f"{viewport}/{case_id}-trace.zip"
+            write_run_bytes(cleaned, artifact_dir, relative)
+            return relative
+        except Exception:
+            return None
+        finally:
+            if temp_path:
+                try:
+                    Path(temp_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def close(self) -> None:
         """统一销毁：context → browser → playwright 驱动。"""
         from utils.request_boundary import RequestBoundary
+        if getattr(self, "_trace_active", False):
+            try:
+                self.context.tracing.stop()
+            except Exception:
+                pass
+            self._trace_active = False
         boundary = getattr(self.context, "_shopify_request_boundary", None)
         if isinstance(boundary, RequestBoundary):
             boundary.closing = True
@@ -313,6 +371,10 @@ def create_browser(
         site_config = validate_site_config(selected_site)
     except CliConfigError as exc:
         raise BrowserConfigError(str(exc), category=exc.category) from exc
+    if site_config.get("retired") is True:
+        raise BrowserConfigError(
+            f"site is retired: {selected_site}", category="SITE_RETIRED"
+        )
     resolved_site_name = str(site_config["site"])
     access_policy = create_site_access_policy(resolved_site_name, site_config)
     proxy = resolve_proxy(settings)
@@ -356,7 +418,11 @@ def create_browser(
 
         access_policy.attach(context)  # 路由级 Signed Request 注入
 
+        from utils.page_diagnostics import PageDiagnostics
+        diagnostics = PageDiagnostics()
+        diagnostics.attach(context)
         page = context.new_page()
+        diagnostics._attach_page(page)
         page.set_default_timeout(PAGE_NAV_TIMEOUT_MS)
         install_blocking_overlay_handler(page, site_config)
         return BrowserRuntime(
@@ -372,6 +438,7 @@ def create_browser(
             access_policy=access_policy,
             site_name=resolved_site_name,
             site_config=site_config,
+            diagnostics=diagnostics,
         )
     except Exception:
         if context is not None:

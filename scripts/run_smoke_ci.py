@@ -20,8 +20,8 @@ from scripts.finalize_ci_run import acknowledge_publication, stage_publication
 from utils.run_context import (RunContextError, SUITE_ROOTS,
                                load_context, prepare_context)
 
-SITES = ("mondressy", "lavetir", "shirees", "nafori", "monlaura", "gracins")
-STEPS = ("prepare", "static", "runtime", "access", "variant-diagnostic",
+SITES = ("mondressy", "shirees", "nafori", "monlaura", "gracins")
+STEPS = ("prepare", "static", "runtime", "access",
          "smoke", "secret", "schema", "publish", "acknowledge")
 
 
@@ -58,11 +58,6 @@ class Target:
         if step == "access":
             # Preserve the existing two-viewport signed-request self-check.
             return [["scripts/validate_site_access.py", "--site", self.site, "--viewport", "both"]]
-        if step == "variant-diagnostic":
-            if (self.site, self.suite) != ("lavetir", "website_smoke_readonly_v1"):
-                raise RunContextError("CI_DIAGNOSTIC_TARGET_INVALID")
-            return [["scripts/diagnose_variant_stability.py", "--site", "lavetir", "--viewport", "mobile",
-                     "--entry", "search", "--query", "dress", "--observe-ms", "5000"]]
         if context is None:
             raise RunContextError("CI_CONTEXT_REQUIRED")
         if step == "smoke":
@@ -70,7 +65,7 @@ class Target:
                       else "scripts/run_website_smoke_readonly_v1.py")
             args = [script, "--site", self.site, "--viewport", self.viewport,
                     "--run-id", context["identity"]["run_id"], "--run-context", context["context_path"]]
-            if self.suite == "website_smoke_v1" and self.site in {"lavetir", "shirees", "nafori", "monlaura", "gracins"}:
+            if self.suite == "website_smoke_v1" and self.site in {"shirees", "nafori", "monlaura", "gracins"}:
                 args.append("--traffic-inventory")
             return [args]
         if step == "secret":
@@ -100,6 +95,8 @@ def run_step(step, *, workspace=None, environ=None, executor=None):
     env = dict(os.environ if environ is None else environ)
     target = Target.from_environment(env)
     env.update(PYTHONUTF8="1", PYTHONUNBUFFERED="1")
+    if step == "smoke":
+        env["SHOPIFY_TRACE_ON_FAILURE"] = "1"
     if step == "prepare":
         # Validate the profile and its credential variable mapping before any
         # access or smoke command. Values are never read or printed here.

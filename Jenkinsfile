@@ -7,7 +7,7 @@ pipeline {
     stages {
         stage('Deprecated Entry') {
             steps {
-                error('LEGACY_PIPELINE_DISABLED: use Jenkinsfile.full[.lavetir|.shirees] or Jenkinsfile.readonly[.lavetir|.shirees]')
+                error('LEGACY_PIPELINE_DISABLED: use Jenkinsfile.full[.shirees] or Jenkinsfile.readonly[.shirees]')
             }
         }
     }

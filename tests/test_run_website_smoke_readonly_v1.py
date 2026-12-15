@@ -224,6 +224,7 @@ def test_cli_offline_viewport_contract(
     assert all(site_name == "mondressy" for _viewport, _artifact_dir, site_name in calls)
 
     result_path = artifact_root / "mondressy" / "offline" / "results.json"
+    assert (result_path.parent / "junit.xml").is_file()
     payload = json.loads(result_path.read_text(encoding="utf-8"))
     assert payload["overall_status"] == "PASS"
     assert payload["summary"]["total"] == expected_total
@@ -334,14 +335,14 @@ def test_cli_same_run_id_is_isolated_by_site(monkeypatch, tmp_path) -> None:
     )
 
     assert cli.main(["--site", "mondressy", "--viewport", "desktop"]) == 0
-    assert cli.main(["--site", "lavetir", "--viewport", "desktop"]) == 0
+    assert cli.main(["--site", "shirees", "--viewport", "desktop"]) == 0
 
     mondressy_result = artifact_root / "mondressy" / "shared-run" / "results.json"
-    lavetir_result = artifact_root / "lavetir" / "shared-run" / "results.json"
+    shirees_result = artifact_root / "shirees" / "shared-run" / "results.json"
     assert mondressy_result.exists()
-    assert lavetir_result.exists()
+    assert shirees_result.exists()
     assert json.loads(mondressy_result.read_text(encoding="utf-8"))["site"] == "mondressy"
-    assert json.loads(lavetir_result.read_text(encoding="utf-8"))["site"] == "lavetir"
+    assert json.loads(shirees_result.read_text(encoding="utf-8"))["site"] == "shirees"
 
 
 def test_cli_rejects_invalid_site_before_creating_artifacts(monkeypatch, tmp_path) -> None:

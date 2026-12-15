@@ -469,6 +469,11 @@ def validate_site_config_mapping(
         requested_suite = str(suite).strip()
         if requested_suite not in KNOWN_SUITES:
             _fail("INVALID_SITE_CONFIG", f"unknown suite: {requested_suite}")
+        if normalized.get("retired") is True:
+            _fail(
+                "SITE_RETIRED",
+                f"site={normalized['site']} is retired: {normalized.get('retired_reason', '')}",
+            )
         if not groups["suites"][requested_suite]:
             _fail(
                 "SITE_CAPABILITY_UNSUPPORTED",

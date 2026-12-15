@@ -46,7 +46,8 @@ from utils.artifacts import (
 from utils.browser import close_browser, create_browser, load_settings
 from utils.config import resolve_url
 from utils.errors import CliConfigError, sanitize_message
-from utils.safe_artifact_write import write_run_json
+from utils.safe_artifact_write import write_run_json, write_run_text
+from utils.junit import build_junit_xml
 from utils.run_summary import write_summary
 from utils.run_context import load_context, claim_context
 from utils.result import (
@@ -338,6 +339,14 @@ def _write_run_result(
     )
     try:
         write_run_json(result.to_dict(), artifact_dir, "results.json")
+        try:
+            write_run_text(
+                build_junit_xml(result.to_dict(), suite="website_smoke_v1"),
+                artifact_dir,
+                "junit.xml",
+            )
+        except ResultWriteError as exc:
+            print(f"JUNIT_WRITE_FAILURE: {sanitize_message(exc)}")
         write_summary(result.to_dict(), artifact_dir, suite="website_smoke_v1")
         return True
     except ResultWriteError as exc:

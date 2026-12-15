@@ -272,12 +272,34 @@ class WebsiteSmokeV1Runner:
         return any(m in body or m in title for m in CF_CHALLENGE_MARKERS)
 
     def _capture_evidence(
-        self, case_id: str, error: BaseException | None = None
+        self,
+        case_id: str,
+        error: BaseException | None = None,
+        trace_rel: Optional[str] = None,
     ) -> tuple[List[dict], Optional[str]]:
         if self.artifact_dir is None:
             return [], None
         evidence: List[dict] = []
         capture_errors: List[str] = []
+        if error is not None:
+            try:
+                from utils.failure_packet import capture_failure_packet
+                packet, packet_error = capture_failure_packet(
+                    self.page,
+                    self.artifact_dir,
+                    self.viewport,
+                    case_id,
+                    error=error,
+                    diagnostics=getattr(self.runtime, "diagnostics", None),
+                    trace_path=trace_rel,
+                    classification=getattr(error, "category", None)
+                    or type(error).__name__,
+                )
+                evidence.extend(packet)
+                if packet_error:
+                    capture_errors.append(packet_error)
+            except Exception:
+                capture_errors.append("FAILURE_PACKET_CAPTURE_FAILED")
         rel = capture_case_failure(self.page, self.artifact_dir, self.viewport, case_id)
         if rel is not None:
             evidence.append({"type": "screenshot", "path": rel})
@@ -431,19 +453,22 @@ class WebsiteSmokeV1Runner:
                 return
         started_ts = iso_now()
         started = time.perf_counter()
+        self._begin_trace(case_id)
         try:
             detail = fn()
+            self._end_trace(case_id, keep=False)
             duration = int((time.perf_counter() - started) * 1000)
             self.results[case_id] = CaseResult(
                 case_id, name, STATUS_PASS, started_ts, iso_now(), duration, detail=detail or ""
             )
         except FlowError as exc:
+            trace_rel = self._end_trace(case_id, keep=True)
             # Cloudflare 判定仅针对当前 Case（页面当前处于挑战页时才归因访问层）
             cf_now = self._cf_detected()
             if cf_now:
                 self._mark_cf()
             duration = int((time.perf_counter() - started) * 1000)
-            evidence, ev_error = self._capture_evidence(case_id, exc)
+            evidence, ev_error = self._capture_evidence(case_id, exc, trace_rel)
             category = "PAGE_LOAD_FAILURE" if cf_now else exc.category
             detail = (
                 f"AUTOMATION_ACCESS: Cloudflare Stability Failure | {exc}" if cf_now else str(exc)
@@ -454,11 +479,12 @@ class WebsiteSmokeV1Runner:
                 evidence=evidence, evidence_capture_error=ev_error,
             )
         except Exception as exc:  # noqa: BLE001 — case isolation is the contract
+            trace_rel = self._end_trace(case_id, keep=True)
             cf_now = self._cf_detected()
             if cf_now:
                 self._mark_cf()
             duration = int((time.perf_counter() - started) * 1000)
-            evidence, ev_error = self._capture_evidence(case_id, exc)
+            evidence, ev_error = self._capture_evidence(case_id, exc, trace_rel)
             category = "PAGE_LOAD_FAILURE" if cf_now else type(exc).__name__
             detail = (
                 f"AUTOMATION_ACCESS: Cloudflare Stability Failure | {type(exc).__name__}: {exc}"
@@ -470,6 +496,23 @@ class WebsiteSmokeV1Runner:
                 detail=detail, failure_classification=category,
                 evidence=evidence, evidence_capture_error=ev_error,
             )
+
+    def _begin_trace(self, case_id: str) -> None:
+        begin = getattr(self.runtime, "begin_case_trace", None)
+        if callable(begin):
+            try:
+                begin(case_id)
+            except Exception:
+                pass
+
+    def _end_trace(self, case_id: str, *, keep: bool) -> Optional[str]:
+        end = getattr(self.runtime, "end_case_trace", None)
+        if not callable(end) or self.artifact_dir is None:
+            return None
+        try:
+            return end(case_id, self.artifact_dir, self.viewport, keep=keep)
+        except Exception:
+            return None
 
     def _journey_cases(self, journey: str) -> List[str]:
         return [cid for cid, (_, _n, j, _f) in self._cases.items() if j == journey]

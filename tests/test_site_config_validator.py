@@ -46,7 +46,11 @@ def test_real_site_profiles_validate_without_reading_secrets() -> None:
     assert mondressy["schema_version"] == 1
     assert mondressy["capabilities"]["suites"]["website_smoke_v1"] is True
     assert lavetir["schema_version"] == 1
-    assert lavetir["capabilities"]["suites"]["website_smoke_v1"] is True
+    assert lavetir["retired"] is True
+    assert lavetir["capabilities"]["suites"]["website_smoke_v1"] is False
+    with pytest.raises(SiteConfigValidationError) as exc_info:
+        validate_site_config("lavetir", suite=WEBSITE_SMOKE_V1)
+    assert exc_info.value.category == "SITE_RETIRED"
 
 
 def test_signed_request_profile_rejects_http_before_browser_creation() -> None:

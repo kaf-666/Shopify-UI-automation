@@ -20,7 +20,7 @@ def initialize() {
     env.CI_SCHEMA_GATE = 'NOT_RUN'
     def roots = [website_smoke_v1: 'artifacts/website-smoke-v1',
                  website_smoke_readonly_v1: 'artifacts/website-smoke-readonly-v1']
-    if (!(env.CI_SITE in ['mondressy', 'lavetir', 'shirees', 'nafori', 'monlaura', 'gracins']) ||
+    if (!(env.CI_SITE in ['mondressy', 'shirees', 'nafori', 'monlaura', 'gracins']) ||
         !roots.containsKey(env.CI_SUITE) ||
         !(env.CI_VIEWPORT in ['both', 'desktop', 'mobile'])) {
         error('Invalid fixed CI target or viewport')
@@ -67,7 +67,7 @@ def installBrowsers() {
 }
 
 def invoke(String action) {
-    if (!(action in ['prepare', 'static', 'runtime', 'access', 'variant-diagnostic',
+    if (!(action in ['prepare', 'static', 'runtime', 'access',
                      'smoke', 'secret', 'schema', 'publish', 'acknowledge'])) {
         error('Unsupported CI action')
     }
@@ -123,6 +123,13 @@ def publish() {
         if (publishExit != 0) { error('Current invocation publication rejected') }
         // Only the frozen, completely scanned snapshot can cross this boundary.
         archiveArtifacts artifacts: "artifacts/ci/${env.CI_RUN_ID}/publish/**", allowEmptyArchive: false, fingerprint: false
+        // Publish the current run's case results as a normal Jenkins test trend.
+        try {
+            junit testResults: "artifacts/ci/${env.CI_RUN_ID}/publish/**/junit.xml",
+                  allowEmptyResults: true, skipPublishingChecks: true
+        } catch (Exception ignored) {
+            echo 'WARN: JUnit publication failed; custom summary remains authoritative'
+        }
         int acknowledgeExit = invoke('acknowledge')
         if (acknowledgeExit != 0) { error('Current invocation archive acknowledgement failed') }
     } catch (ignored) {
@@ -177,10 +184,10 @@ def failureSummary(String code) {
     def sha = safe(env.GIT_COMMIT_SHA, /[a-f0-9]{40}|[a-f0-9]{64}/)
     def build = safe(env.BUILD_NUMBER, /[0-9]+/)
     def run = safe(env.CI_RUN_ID, /[A-Za-z0-9][A-Za-z0-9._-]{0,127}/)
-    def site = safe(env.CI_SITE, /mondressy|lavetir|shirees|nafori|monlaura|gracins/)
+    def site = safe(env.CI_SITE, /mondressy|shirees|nafori|monlaura|gracins/)
     def suite = safe(env.CI_SUITE, /website_smoke_v1|website_smoke_readonly_v1/)
     def viewport = safe(env.CI_VIEWPORT, /both|desktop|mobile/)
-    def step = safe(env.CI_LAST_STEP, /checkout|environment|dependencies|browsers|prepare|static|runtime|access|variant-diagnostic|smoke|secret|schema/)
+    def step = safe(env.CI_LAST_STEP, /checkout|environment|dependencies|browsers|prepare|static|runtime|access|smoke|secret|schema/)
     def secret = safe(env.CI_SECRET_GATE, /PASS|FAIL|NOT_RUN/)
     def schema = safe(env.CI_SCHEMA_GATE, /PASS|FAIL|NOT_RUN/)
     return '<!doctype html><html lang="en"><meta charset="utf-8"><title>Current run publication failure</title>' +
