@@ -209,6 +209,9 @@ class BrowserRuntime:
     def _trace_enabled(self) -> bool:
         return str(os.environ.get("SHOPIFY_TRACE_ON_FAILURE", "0")).strip() == "1"
 
+    def _trace_snapshots_enabled(self) -> bool:
+        return str(os.environ.get("SHOPIFY_TRACE_SNAPSHOTS", "0")).strip() == "1"
+
     def begin_case_trace(self, case_id: str) -> bool:
         """Start a Playwright trace chunk for one Case when explicitly enabled."""
         if not self._trace_enabled() or getattr(self, "_trace_active", False):
@@ -217,7 +220,11 @@ class BrowserRuntime:
             self.context.tracing.start(
                 name=case_id,
                 screenshots=True,
-                snapshots=True,
+                # Before/after DOM snapshots made every readiness probe several
+                # times slower and pushed mobile post-selection readiness past
+                # its deadline.  The failure packet already writes a bounded DOM
+                # snapshot, so keep full snapshots opt-in for local debugging.
+                snapshots=self._trace_snapshots_enabled(),
                 sources=False,
             )
             self._trace_active = True

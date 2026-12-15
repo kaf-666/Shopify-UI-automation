@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.browser import close_browser
+from utils.browser import BrowserRuntime, close_browser
 
 
 def test_close_browser_propagates_runtime_teardown_failure():
@@ -15,3 +15,35 @@ def test_close_browser_propagates_runtime_teardown_failure():
 
 def test_close_browser_allows_missing_runtime():
     close_browser(None)
+
+
+def test_failure_trace_keeps_screenshots_without_dom_snapshots_by_default(monkeypatch):
+    calls = {}
+
+    class Tracing:
+        def start(self, **options):
+            calls.update(options)
+
+    runtime = BrowserRuntime(
+        viewport="mobile",
+        engine="webkit",
+        page=None,
+        context=SimpleNamespace(tracing=Tracing()),
+        browser=None,
+        playwright=None,
+    )
+    monkeypatch.setenv("SHOPIFY_TRACE_ON_FAILURE", "1")
+    monkeypatch.delenv("SHOPIFY_TRACE_SNAPSHOTS", raising=False)
+
+    assert runtime.begin_case_trace("RSMOKE-PDP-02") is True
+    assert calls == {
+        "name": "RSMOKE-PDP-02",
+        "screenshots": True,
+        "snapshots": False,
+        "sources": False,
+    }
+
+    runtime._trace_active = False
+    monkeypatch.setenv("SHOPIFY_TRACE_SNAPSHOTS", "1")
+    assert runtime.begin_case_trace("RSMOKE-PDP-02") is True
+    assert calls["snapshots"] is True
