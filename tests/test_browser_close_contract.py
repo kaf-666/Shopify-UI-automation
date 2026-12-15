@@ -17,7 +17,7 @@ def test_close_browser_allows_missing_runtime():
     close_browser(None)
 
 
-def test_failure_trace_keeps_screenshots_without_dom_snapshots_by_default(monkeypatch):
+def test_failure_trace_is_lightweight_by_default_with_opt_in_capture(monkeypatch):
     calls = {}
 
     class Tracing:
@@ -33,17 +33,20 @@ def test_failure_trace_keeps_screenshots_without_dom_snapshots_by_default(monkey
         playwright=None,
     )
     monkeypatch.setenv("SHOPIFY_TRACE_ON_FAILURE", "1")
+    monkeypatch.delenv("SHOPIFY_TRACE_SCREENSHOTS", raising=False)
     monkeypatch.delenv("SHOPIFY_TRACE_SNAPSHOTS", raising=False)
 
     assert runtime.begin_case_trace("RSMOKE-PDP-02") is True
     assert calls == {
         "name": "RSMOKE-PDP-02",
-        "screenshots": True,
+        "screenshots": False,
         "snapshots": False,
         "sources": False,
     }
 
     runtime._trace_active = False
+    monkeypatch.setenv("SHOPIFY_TRACE_SCREENSHOTS", "1")
     monkeypatch.setenv("SHOPIFY_TRACE_SNAPSHOTS", "1")
     assert runtime.begin_case_trace("RSMOKE-PDP-02") is True
+    assert calls["screenshots"] is True
     assert calls["snapshots"] is True

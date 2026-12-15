@@ -209,6 +209,9 @@ class BrowserRuntime:
     def _trace_enabled(self) -> bool:
         return str(os.environ.get("SHOPIFY_TRACE_ON_FAILURE", "0")).strip() == "1"
 
+    def _trace_screenshots_enabled(self) -> bool:
+        return str(os.environ.get("SHOPIFY_TRACE_SCREENSHOTS", "0")).strip() == "1"
+
     def _trace_snapshots_enabled(self) -> bool:
         return str(os.environ.get("SHOPIFY_TRACE_SNAPSHOTS", "0")).strip() == "1"
 
@@ -219,11 +222,12 @@ class BrowserRuntime:
         try:
             self.context.tracing.start(
                 name=case_id,
-                screenshots=True,
-                # Before/after DOM snapshots made every readiness probe several
-                # times slower and pushed mobile post-selection readiness past
-                # its deadline.  The failure packet already writes a bounded DOM
-                # snapshot, so keep full snapshots opt-in for local debugging.
+                # Per-action screenshots and DOM snapshots made mobile WebKit
+                # readiness probes roughly 3-6x slower and pushed post-selection
+                # readiness past its deadline.  The failure packet already writes
+                # a screenshot and bounded DOM snapshot, so keep both opt-in for
+                # local debugging and record a lightweight action trace in CI.
+                screenshots=self._trace_screenshots_enabled(),
                 snapshots=self._trace_snapshots_enabled(),
                 sources=False,
             )

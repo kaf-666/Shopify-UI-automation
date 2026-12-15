@@ -198,10 +198,11 @@ Failed cases write a structured failure packet (`failure.json`), bounded DOM
 (`failure.html`), and, in CI, a sanitized Playwright trace. The packet records
 the failure-time URL/title, last document HTTP status, console/page errors and
 failed requests. `SHOPIFY_TRACE_ON_FAILURE=1` enables the trace locally; the
-shared CI smoke step sets it automatically. Traces keep actions and screenshots
-while before/after DOM snapshots stay disabled by default to avoid slowing
-readiness probes; set `SHOPIFY_TRACE_SNAPSHOTS=1` locally when full DOM
-snapshots are needed.
+shared CI smoke step sets it automatically. Traces default to lightweight action
+records: per-action screenshots and before/after DOM snapshots stay disabled to
+avoid slowing readiness probes, because the failure packet already captures a
+screenshot and bounded DOM snapshot. Set `SHOPIFY_TRACE_SCREENSHOTS=1` and/or
+`SHOPIFY_TRACE_SNAPSHOTS=1` locally when richer traces are needed.
 
 Open `summary.html` next to the local result. It displays identity, validity,
 case counts, failures, BLOCKED dependency chains, diagnostics, evidence availability
