@@ -18,6 +18,14 @@ from tests.website_smoke_v1_cases import WebsiteSmokeV1Runner
 from utils.readonly_mutation_guard import ReadonlyMutationGuard
 
 
+def _legacy_evidence(evidence):
+    """Search diagnostics tests compare the pre-packet evidence contract."""
+    return [
+        item for item in evidence
+        if item.get("type") in {"screenshot", "search_home_url_diagnostic"}
+    ]
+
+
 def _runner_site_config() -> dict:
     return {
         "base_url": "https://www.lavetir.com",
@@ -494,7 +502,7 @@ def test_full_and_readonly_classifications_and_results_evidence_are_preserved(
     assert result.status == "FAIL"
     assert result.failure_classification == category
     assert "Search session can only be opened from Home" in result.detail
-    assert result.evidence == [
+    assert _legacy_evidence(result.evidence) == [
         {
             "type": "search_home_url_diagnostic",
             "path": f"mobile/{case_id}-search-home-url.json",
@@ -599,7 +607,7 @@ def test_full_and_readonly_keep_independent_evidence_capture_errors_in_results_j
     result = runner.results[case_id]
     assert result.status == "FAIL"
     assert result.failure_classification == category
-    assert [item["type"] for item in result.evidence] == expected_types
+    assert [item["type"] for item in _legacy_evidence(result.evidence)] == expected_types
     if screenshot_ok:
         assert (tmp_path / screenshot_path).is_file()
     if sidecar_ok:
@@ -861,7 +869,7 @@ def test_recovery_diagnostic_reaches_full_results_and_schema_validator(
     case_result = runner.results[case_id]
     assert case_result.status == "FAIL"
     assert case_result.failure_classification == category
-    assert [item["type"] for item in case_result.evidence] == [
+    assert [item["type"] for item in _legacy_evidence(case_result.evidence)] == [
         "screenshot",
         "search_home_url_diagnostic",
     ]

@@ -32,6 +32,8 @@ screenshot capture error is shown separately from the business case status.
    its viewport and points from the blocked case back to upstream dependencies.
 3. Expand that case's diagnostic; readiness failures retain shared stage budgets,
    elapsed times and bounded polling data. Follow only AVAILABLE evidence links.
+   For CI failures, inspect the failure packet, DOM snapshot and sanitized trace
+   before the screenshot; they preserve failure-time URL/HTTP/console state.
 4. Check fatal/partial execution, pre-clean, cleanup and mutation audit. Zero
    failed cases does not make a partial/fatal/lifecycle failure successful.
 5. Compare with the same build's console for final publication and ACK.
@@ -45,8 +47,7 @@ NOT_AVAILABLE`; a suppressed result must not be presented as business PASS.
 The summary lists observed `prepare/static/runtime/access/smoke/secret/schema`
 statuses. NOT_RECORDED means no step observation was supplied (for example a
 manual compatibility invocation), not PASS. RUNNING means the process was
-interrupted before completion. Optional Lavetir variant diagnostic remains a
-separate Jenkins stage. The report records `last_observed_step`, not a guessed
+interrupted before completion. The report records `last_observed_step`, not a guessed
 stage reconstructed from case counts.
 
 CI summary phase is **PRE_ARCHIVE**. Schema and initial secret gate statuses are

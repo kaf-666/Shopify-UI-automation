@@ -127,6 +127,32 @@ def render_html(model):
         [[e(vp["viewport"]), e(case["case_id"]), e(case["status"]), e(case["classification"]),
           '<br>'.join(e(' → '.join(c)) for c in case["dependency_chains"]) or 'NONE']
          for vp, case in issues]) if issues else '<p>No failing or blocked cases recorded. Check execution/lifecycle status above before treating this as a successful run.</p>']
+    lifecycle_issues = []
+    for vp in model["viewports"]:
+        mutation = vp.get("mutation_summary") or {}
+        if mutation.get("status") == "FAIL":
+            lifecycle_issues.append([
+                e(vp["viewport"]), "mutation", "FAIL",
+                e(mutation.get("audit_status") or mutation.get("mode") or "MUTATION_AUDIT"),
+                e(f"unexpected={mutation.get('unexpected_mutation', 0)} "
+                  f"high_risk={mutation.get('high_risk_mutation', 0)} "
+                  f"blocked={mutation.get('blocked_mutation', 0)}"),
+            ])
+        if vp.get("readonly_mutation_violations"):
+            lifecycle_issues.append([
+                e(vp["viewport"]), "readonly_mutation", "FAIL",
+                "READONLY_MUTATION_VIOLATION",
+                e(f"count={len(vp['readonly_mutation_violations'])}"),
+            ])
+        for field, label in (("pre_clean", "pre-clean"), ("cleanup", "cleanup")):
+            status = (vp.get(field) or {}).get("status", "NOT_RECORDED")
+            if status != "PASS":
+                lifecycle_issues.append([
+                    e(vp["viewport"]), label, e(status), e((vp.get(field) or {}).get("detail", "NOT_RECORDED")), "",
+                ])
+    if lifecycle_issues:
+        parts += ['<h2>Lifecycle / audit failures</h2>', table(
+            ["Viewport", "Gate", "Status", "Detail", "Counts"], lifecycle_issues)]
     parts += ['<h2>Identity</h2>', mapping(model["identity"]),
               '<details><summary>Execution phases and gates</summary>',
               mapping({k: model[k] for k in ("scope", "result_validity", "phase", "last_observed_step", "failure_kind", "python_exit_code", "jenkins_result_before_archive", "publication")}),

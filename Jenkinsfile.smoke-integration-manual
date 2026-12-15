@@ -1,3 +1,8 @@
+/* LEGACY MANUAL PILOT - not part of formal coverage.
+ * Lavetir was retired on 2026-12-15 after its move to a self-hosted storefront.
+ * Its historical choice remains only for old build reproduction; the active
+ * site profile and CLI reject Lavetir as a formal suite target.
+ */
 import groovy.json.JsonOutput
 
 def signedRequestBindings(String site) {
@@ -108,7 +113,7 @@ pipeline {
         choice(
             name: 'SITE',
             choices: ['mondressy', 'lavetir'],
-            description: 'Readonly integration pilot site.'
+            description: 'Legacy readonly pilot site. Lavetir is retired and is rejected by the manual gate.'
         )
         choice(
             name: 'SMOKE_VIEWPORT',
@@ -149,6 +154,9 @@ pipeline {
                     }
                     if (!allCausesAreApprovedManual) {
                         error('Manual Trigger Gate accepts only verified UserIdCause entries')
+                    }
+                    if (params.SITE == 'lavetir') {
+                        error('LAVETIR_RETIRED: Lavetir moved to a self-hosted storefront and left formal UI automation on 2026-12-15')
                     }
                     if (!(params.SITE in ['mondressy', 'lavetir'])) {
                         error('SITE is outside the readonly pilot allowlist')

@@ -1,7 +1,12 @@
 # Shopify UI Automation
 
-Shopify / DTC UI automation for **Mondressy, Lavetir, Shirees, Nafori, Monlaura and Gracins**. Each site
+Shopify / DTC UI automation for **Mondressy, Shirees, Nafori, Monlaura and Gracins**. Each active site
 supports two independent production contracts:
+
+> **Lavetir is retired as of 2026-12-15.** It moved to a self-hosted
+> storefront and is no longer an active UI automation target. Its profile is
+> retained in `configs/sites/lavetir.yaml` with `retired: true` and disabled
+> suites for historical reference only; no formal Jenkins job is expected.
 
 | Contract | Per viewport / both | Behavior | CLI |
 | --- | ---: | --- | --- |
@@ -91,7 +96,6 @@ existing credentials into the process environment or Jenkins credentials binding
 | Site | Required variable / credential ID prefix |
 | --- | --- |
 | Mondressy | `MONDRESSY_US_SHOPIFY_` |
-| Lavetir | `LAVETIR_US_SHOPIFY_` |
 | Shirees | `SHIREES_US_SHOPIFY_` |
 | Nafori | `NAFORI_US_SHOPIFY_` |
 | Monlaura | `MONLAURA_US_SHOPIFY_` |
@@ -115,14 +119,14 @@ handler so a later search, navigation or ATC gesture dismisses it first.
 
 ```powershell
 python scripts/run_website_smoke_v1.py --site mondressy --viewport both
-python scripts/run_website_smoke_readonly_v1.py --site lavetir --viewport both
+python scripts/run_website_smoke_readonly_v1.py --site shirees --viewport both
 python scripts/run_website_smoke_readonly_v1.py --site shirees --viewport mobile
 python scripts/run_website_smoke_v1.py --site nafori --viewport both
 python scripts/run_website_smoke_v1.py --site monlaura --viewport both
 python scripts/run_website_smoke_v1.py --site gracins --viewport both
 ```
 
-Both CLIs accept `--site mondressy|lavetir|shirees|nafori|monlaura|gracins` and
+Both CLIs accept `--site mondressy|shirees|nafori|monlaura|gracins` and
 `--viewport both|desktop|mobile`; viewport defaults to `both`, omitted site uses
 `settings.default_site`. Explicit `--run-id` must be unique. CI also supplies
 `--run-context`, reserved before smoke. Existing run directories are never reused.
@@ -165,7 +169,7 @@ Readonly job.
 | 2 | CLI, viewport, configuration or artifact-directory error |
 
 Full optionally accepts `--traffic-inventory` (read-only network observation).
-Lavetir/Shirees/Nafori Full CI enable it; Mondressy Full does not. Sanitized
+Shirees/Nafori/Monlaura/Gracins Full CI enable it; Mondressy Full does not. Sanitized
 `traffic/requests.jsonl`, `summary.json`, `summary.txt` contain no full headers,
 bodies, cookies, query values or checkout tokens. It does not change requests or
 observe separate APIRequestContext traffic. Offline validation:
@@ -183,17 +187,25 @@ not replace an earlier failed observation.
 artifacts/website-smoke-v1/<site>/<run_id>/
 artifacts/website-smoke-readonly-v1/<site>/<run_id>/
   results.json
+  junit.xml
   summary.html / summary.json / summary.css
-  <viewport>/<CASE_ID>-failure.png          # when captured
-  <viewport>/cart-cleanup.json              # Full
+  <viewport>/<CASE_ID>-failure.png / .json / .html   # when captured
+  <viewport>/<CASE_ID>-trace.zip                     # CI trace on failure
+  <viewport>/cart-cleanup.json                       # Full
 ```
+
+Failed cases write a structured failure packet (`failure.json`), bounded DOM
+(`failure.html`), and, in CI, a sanitized Playwright trace. The packet records
+the failure-time URL/title, last document HTTP status, console/page errors and
+failed requests. `SHOPIFY_TRACE_ON_FAILURE=1` enables the trace locally; the
+shared CI smoke step sets it automatically.
 
 Open `summary.html` next to the local result. It displays identity, validity,
 case counts, failures, BLOCKED dependency chains, diagnostics, evidence availability
 and lifecycle/audit state. Local reports say `LOCAL_UNVALIDATED`; omitted local
 commit/build metadata is `UNKNOWN`, not inferred from another run.
 
-The twelve formal CI jobs reserve `artifacts/ci/<run_id>/run_context.json`. Results
+The ten formal CI jobs reserve `artifacts/ci/<run_id>/run_context.json`. Results
 carry the exact suite/site/run/SHA/job/build/viewport identity. Schema, stability
 and publication consume that explicit path, never latest-file selection. CI
 rebuilds the summary from validated frozen results and publishes only:
@@ -235,19 +247,16 @@ is provided. That compatibility mode is not used by CI.
 
 ## Jenkins jobs and schedules
 
-The twelve enabled formal jobs under `Monitoring / Shopify / UI automation` track
-`*/main`. This table records job UI verification on **2026-10-19** for the first
-six jobs, **2026-12-07** for the Nafori entries, **2026-12-10** for the
-Monlaura entries, and **2026-12-14** for the Gracins entries. Expressions
-use the Jenkins scheduler's configured timezone, not the reader's local timezone;
-`H` is Jenkins' stable hashed offset. Recheck UI after operational changes.
+The ten enabled formal jobs under `Monitoring / Shopify / UI automation` track
+`*/main`: five active sites × Full/Readonly. This table records the verified
+Jenkins scope on **2026-12-15**. Expressions use the Jenkins scheduler's
+configured timezone, not the reader's local timezone; `H` is Jenkins' stable
+hashed offset. Recheck UI after operational changes.
 
 | Job | SCM script | Cases (`both`) | Cron | Stability |
 | --- | --- | ---: | --- | --- |
 | Mondressy - Website Smoke - Full | `Jenkinsfile.full` | 38 | `H H * * *` | Full/both |
 | Mondressy - Website Smoke - Readonly | `Jenkinsfile.readonly` | 22 | `H */4 * * *` | None |
-| Lavetir - Website Smoke - Full | `Jenkinsfile.full.lavetir` | 44 | `12 10 * * *` | Full/both |
-| Lavetir - Website Smoke - Readonly | `Jenkinsfile.readonly.lavetir` | 22 | `H H/4 * * *` | None |
 | Shirees - Website Smoke - Full | `Jenkinsfile.full.shirees` | 44 | `H 18 * * *` | Full/both |
 | Shirees - Website Smoke - Readonly | `Jenkinsfile.readonly.shirees` | 22 | `H 1-23/4 * * *` | None |
 | Nafori - Website Smoke - Full | `Jenkinsfile.full.nafori` | 38 | `H 20 * * *` | Full/both |
@@ -258,14 +267,14 @@ use the Jenkins scheduler's configured timezone, not the reader's local timezone
 | Gracins - Website Smoke - Readonly | `Jenkinsfile.readonly.gracins` | 22 | `H 4-23/4 * * *` | None |
 
 All expose `SMOKE_VIEWPORT=both|desktop|mobile`; each binds only its own three
-credential IDs above. Lavetir Readonly alone defines source cron and optional
-`VARIANT_DIAGNOSTIC=false`; the other schedules are job UI configuration. A
-variant diagnostic failure is UNSTABLE and does not replace the formal result.
+credential IDs above. Schedules are Jenkins job UI configuration for these
+entries. Readonly retains the last 100 builds/artifacts; Full retains 25.
+`junit.xml` is published from the current run after the custom result gates pass.
 The plain `Jenkinsfile` is retired and fails with `LEGACY_PIPELINE_DISABLED`;
 migrate jobs to a fixed site entry above. `Jenkinsfile.smoke-integration-manual`
-remains a separate manual legacy pilot. Old pilot descriptions do not define current schedules.
+remains a separate manual legacy pilot and is not part of formal coverage.
 
-The twelve thin entries load `ci/smoke_pipeline.groovy` and delegate fixed steps to
+The ten thin entries load `ci/smoke_pipeline.groovy` and delegate fixed steps to
 `scripts/run_smoke_ci.py`: checkout → environment/dependencies → prepare → browsers
 → static → runtime contract → signed access → smoke → secret → schema → publication.
 Smoke failure is preserved while gates and post actions continue. Unix/Windows
@@ -310,4 +319,5 @@ Legacy/specialized runners remain under `scripts/run_*_cases.py` (smoke, search,
 navigation, cart quantity, checkout, Direct PDP and expanded PLP). Their scope
 and reporting differ from the two formal contracts. Frozen pilot results remain
 in [Lavetir historical observation](docs/lavetir-multi-site-pilot-result.md);
-they do not assert current production health.
+they do not assert current production health. Lavetir is retired and is not an
+active site target.

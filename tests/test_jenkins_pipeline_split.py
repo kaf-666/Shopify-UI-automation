@@ -9,7 +9,7 @@ from utils.site_config_validator import validate_site_config
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ADAPTER = (PROJECT_ROOT / "ci/smoke_pipeline.groovy").read_text(encoding="utf-8")
 ENTRIES = [(site, suite, f"Jenkinsfile.{mode}{suffix}")
-           for site, suffix in [("mondressy", ""), ("lavetir", ".lavetir"), ("shirees", ".shirees"),
+           for site, suffix in [("mondressy", ""), ("shirees", ".shirees"),
                                 ("nafori", ".nafori"), ("monlaura", ".monlaura"), ("gracins", ".gracins")]
            for mode, suite in [("readonly", "website_smoke_readonly_v1"), ("full", "website_smoke_v1")]]
 
@@ -37,22 +37,20 @@ def test_fixed_entry_matches_profile_credentials_and_does_not_expose_site_parame
 @pytest.mark.parametrize("site,suite,path", ENTRIES)
 def test_entry_keeps_parameters_schedule_stage_names_and_operational_options(site, suite, path):
     text = entry(path)
-    diagnostic = site == "lavetir" and "readonly" in path
     assert "choices: ['both', 'desktop', 'mobile']" in text
     assert "Default target is both." in text
-    assert re.findall(r"name: '([^']+)'", text) == ["SMOKE_VIEWPORT"] + (["VARIANT_DIAGNOSTIC"] if diagnostic else [])
-    assert re.findall(r"cron\('([^']+)'\)", text) == (["H H/4 * * *"] if diagnostic else [])
+    assert re.findall(r"name: '([^']+)'", text) == ["SMOKE_VIEWPORT"]
+    assert re.findall(r"cron\('([^']+)'\)", text) == []
     expected = ["Checkout", "Environment", "Install Dependencies", "Prepare Run",
                 "Install Playwright Browsers", "Static Validation", "Runtime Contract",
-                "Site Access" if diagnostic else "Signed Request / Site Access"]
-    if diagnostic:
-        expected.append("Variant Stability Diagnostic")
-    expected += ["Website Smoke Readonly V1" if "readonly" in path else "Website Smoke V1",
-                 "Secret Leakage Check", "Result Validation"]
+                "Signed Request / Site Access",
+                "Website Smoke Readonly V1" if "readonly" in path else "Website Smoke V1",
+                "Secret Leakage Check", "Result Validation"]
     assert re.findall(r"stage\('([^']+)'\)", text) == expected
+    retention = "100" if "readonly" in path else "25"
     for option in ["agent any", "skipDefaultCheckout(true)", "disableConcurrentBuilds()",
                    "timestamps()", "timeout(time: 60, unit: 'MINUTES')",
-                   "buildDiscarder(logRotator(numToKeepStr: '25', artifactNumToKeepStr: '25'))"]:
+                   f"buildDiscarder(logRotator(numToKeepStr: '{retention}', artifactNumToKeepStr: '{retention}'))"]:
         assert option in text
     assert not re.search(r"pollSCM\s*\(|upstream\s*\(", text)
     assert "smokeCi.runStep('smoke')" in text
@@ -67,8 +65,9 @@ def test_entry_keeps_parameters_schedule_stage_names_and_operational_options(sit
 
 
 def test_adapter_accepts_every_fixed_site():
-    assert "['mondressy', 'lavetir', 'shirees', 'nafori', 'monlaura', 'gracins']" in ADAPTER
-    assert "/mondressy|lavetir|shirees|nafori|monlaura|gracins/" in ADAPTER
+    assert "['mondressy', 'shirees', 'nafori', 'monlaura', 'gracins']" in ADAPTER
+    assert "/mondressy|shirees|nafori|monlaura|gracins/" in ADAPTER
+    assert "lavetir" not in ADAPTER.lower()
 
 
 def test_adapter_preserves_smoke_failure_status_and_archive_before_acknowledgement():
@@ -79,6 +78,7 @@ def test_adapter_preserves_smoke_failure_status_and_archive_before_acknowledgeme
     assert ADAPTER.index("invoke('publish')") < ADAPTER.index('archiveArtifacts artifacts: "artifacts/ci/${env.CI_RUN_ID}/publish/**"') < ADAPTER.index("invoke('acknowledge')")
     assert "if (publishExit != 0)" in ADAPTER
     assert "if (acknowledgeExit != 0)" in ADAPTER
+    assert "junit testResults:" in ADAPTER and "junit.xml" in ADAPTER
     assert "fileExists(env.CI_RESULT_PATH)" in ADAPTER
     for code in ["CURRENT_RESULTS_MISSING", "CURRENT_SECRET_SCAN_NOT_PASSED", "CURRENT_SCHEMA_NOT_PASSED", "CURRENT_RUN_PUBLICATION_FAILED"]:
         assert code in ADAPTER

@@ -10,7 +10,7 @@ pipeline {
         disableConcurrentBuilds()
         timestamps()
         timeout(time: 60, unit: 'MINUTES')
-        buildDiscarder(logRotator(numToKeepStr: '25', artifactNumToKeepStr: '25'))
+        buildDiscarder(logRotator(numToKeepStr: '100', artifactNumToKeepStr: '100'))
     }
 
     parameters {

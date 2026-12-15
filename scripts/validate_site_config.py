@@ -2,7 +2,7 @@
 
 Examples:
     python scripts/validate_site_config.py --site mondressy
-    python scripts/validate_site_config.py --site lavetir
+    python scripts/validate_site_config.py --site shirees
     python scripts/validate_site_config.py --all
 """
 

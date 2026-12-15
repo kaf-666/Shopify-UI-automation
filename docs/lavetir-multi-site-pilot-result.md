@@ -1,5 +1,8 @@
 # Lavetir multi-site pilot — frozen result
 
+> **Retired 2026-12-15.** Lavetir moved to a self-hosted storefront and is no
+> longer an active Shopify UI automation target. This document is historical.
+
 This record freezes the completed stability observation before the Step 6
 architecture-hardening work. It does not modify Jenkins build history or
 recalculate its counters.

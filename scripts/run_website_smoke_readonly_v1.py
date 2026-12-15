@@ -50,7 +50,8 @@ from utils.result import (
 )
 from utils.site_config_validator import WEBSITE_SMOKE_READONLY_V1, validate_site_config
 from utils.run_context import load_context, claim_context
-from utils.safe_artifact_write import write_run_json
+from utils.safe_artifact_write import write_run_json, write_run_text
+from utils.junit import build_junit_xml
 from utils.run_summary import write_summary
 from utils.suite_runner import guarded_main
 
@@ -194,6 +195,14 @@ def _write_run_result(
     )
     try:
         write_run_json(result.to_dict(), artifact_dir, "results.json")
+        try:
+            write_run_text(
+                build_junit_xml(result.to_dict(), suite="website_smoke_readonly_v1"),
+                artifact_dir,
+                "junit.xml",
+            )
+        except ResultWriteError as exc:
+            print(f"JUNIT_WRITE_FAILURE: {sanitize_message(exc)}")
         write_summary(result.to_dict(), artifact_dir, suite="website_smoke_readonly_v1")
         return True
     except ResultWriteError as exc:

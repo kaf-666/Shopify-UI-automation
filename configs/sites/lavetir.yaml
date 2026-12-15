@@ -1,11 +1,16 @@
 schema_version: 1
 site: lavetir
 base_url: "https://www.lavetir.com"
+# Retired 2026-12-15: Lavetir migrated to a self-hosted storefront.
+# The profile is kept for historical reference only and must not be selected
+# as an active Jenkins/UI automation target.
+retired: true
+retired_reason: "Lavetir moved to a self-hosted storefront; formal Shopify UI automation is retired."
 
 capabilities:
   suites:
-    website_smoke_readonly_v1: true
-    website_smoke_v1: true
+    website_smoke_readonly_v1: false
+    website_smoke_v1: false
 
   navigation:
     desktop: mega_menu_hover
@@ -250,8 +255,8 @@ pages:
     # for legacy tools that still read the single-product key.
     direct_urls:
       - /products/a-line-princess-chiffon-scoop-3-4-sleeves-mother-of-the-bride-dresses-with-appliques-ruffles-12010206a1
-    # Lavetir jobs remain disabled. Keep its current three samples for
-    # compatibility until the Venia option selectors are revalidated.
+    # Historical samples retained for reference only. Lavetir is retired;
+    # these entries are not executed by formal Jenkins/UI automation.
     full_samples:
       - slot: 1
         url: /products/a-line-princess-chiffon-scoop-3-4-sleeves-mother-of-the-bride-dresses-with-appliques-ruffles-12010206a1
