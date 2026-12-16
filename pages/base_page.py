@@ -116,6 +116,17 @@ class BasePage:
             state="visible", timeout=timeout or PAGE_NAV_TIMEOUT_MS
         )
 
+    def document_identity(self) -> Optional[float]:
+        """Return a stable per-document marker to detect unexpected reloads."""
+        evaluate = getattr(self.page, "evaluate", None)
+        if not callable(evaluate):
+            return None
+        try:
+            value = evaluate("performance.timeOrigin")
+        except Exception:
+            return None
+        return float(value) if isinstance(value, (int, float)) else None
+
     # -------------------------------------------------------------------- 打开
     def open(self, ready_selector: Optional[str] = None) -> None:
         self.open_url(self.page_url(), ready_selector=ready_selector)

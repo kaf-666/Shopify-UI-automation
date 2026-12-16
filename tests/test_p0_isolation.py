@@ -3,6 +3,8 @@ from types import SimpleNamespace
 import pytest
 
 from flows.shopping_flow import FlowError
+from pages.navigation import NavigationPage
+from pages.search_page import SearchPage
 from scripts import run_website_smoke_v1 as cli
 from scripts.validate_result_schema import validate_json
 from tests.test_full_cleanup_v2 import SECRET
@@ -414,6 +416,98 @@ def test_browser_runtime_new_business_page_sets_timeout_and_attaches_diagnostics
     assert page.timeout == PAGE_NAV_TIMEOUT_MS
     assert diagnostics.pages == [created]
     assert original.timeout is None
+
+
+def test_search_session_recovers_when_reload_replaces_document(monkeypatch):
+    import pages.search_page as search_module
+
+    class NoopExpect:
+        def __getattr__(self, _name):
+            return lambda *_args, **_kwargs: None
+
+    class ReloadingSearch(SearchPage):
+        def __init__(self):
+            self.viewport = "mobile"
+            self.site_config = {
+                "base_url": "https://mondressy.com",
+                "pages": {"search": {"selectors": {}}},
+            }
+            self.page = SimpleNamespace(url="https://mondressy.com/")
+            self.identity = 100.0
+            self.open = False
+            self.clicks = 0
+            self.reload_on_input = 1
+
+        def document_identity(self):
+            return self.identity
+
+        def _home_url_matches(self, *_args, **_kwargs):
+            return True
+
+        def is_open(self):
+            return self.open
+
+        def _open_entry(self, home):
+            self.clicks += 1
+            self.open = True
+
+        def wait_open(self, timeout_ms=10_000):
+            return None
+
+        def input(self):
+            if self.reload_on_input:
+                self.reload_on_input -= 1
+                self.identity = 200.0
+                self.open = False
+            return object()
+
+    monkeypatch.setattr(search_module, "expect", lambda _locator: NoopExpect())
+    search = ReloadingSearch()
+    with case_trace() as trace:
+        search.ensure_search_session_open(case_id="RSMOKE-SEARCH-01")
+    assert search.clicks == 2
+    assert search.open is True
+    assert trace.recovered is True
+    assert "SEARCH_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
+
+
+def test_navigation_menu_recovers_once_after_document_reload():
+    class ReloadingNavigation(NavigationPage):
+        def __init__(self):
+            self.identity = 1.0
+            self.calls = 0
+            self.fail = True
+            self._strategy = SimpleNamespace(open_menu=self._open)
+
+        def document_identity(self):
+            return self.identity
+
+        def strategy(self):
+            return self._strategy
+
+        def _open(self, _navigation):
+            self.calls += 1
+            if self.calls == 1:
+                self.identity = 2.0
+                raise RuntimeError("drawer closed after page reload")
+
+    navigation = ReloadingNavigation()
+    with case_trace() as trace:
+        navigation.open_menu()
+    assert navigation.calls == 2
+    assert trace.recovered is True
+    assert "NAV_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
+
+    stable = ReloadingNavigation()
+    stable_calls = []
+    stable.identity = 1.0
+    def fail_without_reload(_nav):
+        stable_calls.append(1)
+        raise RuntimeError("menu failure")
+    stable._strategy = SimpleNamespace(open_menu=fail_without_reload)
+    with pytest.raises(RuntimeError, match="menu failure"):
+        stable.open_menu()
+    assert len(stable_calls) == 1
 
 
 def test_step_timeline_is_bounded_and_records_failed_step(monkeypatch):
