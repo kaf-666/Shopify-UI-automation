@@ -19,6 +19,9 @@ from utils.search_url_diagnostics import (
     collection_failure_diagnostic,
     safe_search_home_url_diagnostic,
 )
+
+
+SEARCH_INPUT_ACTION_TIMEOUT_MS = 15_000
 from utils.request_boundary import run_navigation
 
 
@@ -133,8 +136,8 @@ class SearchPage(BasePage):
         if not str(query or "").strip():
             raise ValueError("search query must not be empty")
         inp = self.input()
-        inp.click()
-        inp.fill(query)
+        inp.click(timeout=SEARCH_INPUT_ACTION_TIMEOUT_MS)
+        inp.fill(query, timeout=SEARCH_INPUT_ACTION_TIMEOUT_MS)
 
     def submit_query(
         self,
@@ -153,9 +156,22 @@ class SearchPage(BasePage):
         会话被重载 / 提交被吞时重建 Search 会话重试一次。
         返回是否发生过恢复（真实记录，用于 Case Detail）。
         """
-        if query is not None:
-            self.fill_query(query)
         recovered = False
+        identity_before = self.document_identity()
+        if query is not None:
+            try:
+                self.fill_query(query)
+            except Exception:
+                identity_after = self.document_identity()
+                if (identity_before is not None and identity_after is not None
+                        and identity_after != identity_before):
+                    recovered = True
+                    with step("search.reopen_session", attempt=1):
+                        self._reopen_session(case_id=case_id, browser=browser)
+                    self.fill_query(query)
+                    mark_recovered("SEARCH_PAGE_RELOAD_RECOVERY")
+                else:
+                    raise
         last_reason = ""
         for attempt in range(2):
             try:
