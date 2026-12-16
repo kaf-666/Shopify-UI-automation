@@ -135,6 +135,45 @@ def test_each_journey_gets_a_new_page_and_closes_previous(monkeypatch):
     assert first.closed is True and not original.closed and not second.closed
 
 
+def test_readonly_journey_page_isolation_does_not_require_flow():
+    class Context:
+        def route(self, *_args, **_kwargs):
+            return None
+
+        def unroute(self, *_args, **_kwargs):
+            return None
+
+    class Page:
+        def __init__(self, name):
+            self.name = name
+            self.url = f"https://store.example/{name}"
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    context = Context()
+    original = Page("original")
+    first = Page("journey-1")
+    second = Page("journey-2")
+    queue = iter([first, second])
+    config = offline_site_config()
+    config["pages"]["product"]["direct_urls"] = ["/products/readonly-sample"]
+    runtime = SimpleNamespace(
+        page=original,
+        context=context,
+        site_config=config,
+        new_business_page=lambda: next(queue),
+    )
+    runner = WebsiteSmokeReadonlyV1Runner(runtime, config, "desktop")
+    runner._start_journey_page()
+    assert runner.page is first
+    assert not hasattr(runner, "flow")
+    runner._start_journey_page()
+    assert runner.page is second
+    assert first.closed is True and not original.closed and not second.closed
+
+
 def test_direct_sample_precondition_clears_state_and_cart(monkeypatch):
     runtime = SimpleNamespace(page=object(), context=object(), access_policy=None, engine="chromium")
     config = {

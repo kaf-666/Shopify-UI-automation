@@ -509,7 +509,6 @@ class WebsiteSmokeReadonlyV1Runner:
             return
         self._close_journey_page(old)
         self.page = new_page
-        self.flow = self._build_flow(new_page)
 
     def _run_journey(self, journey: str) -> None:
         """按注册表顺序执行 Journey；失败只阻塞其内部后继 Case。"""
