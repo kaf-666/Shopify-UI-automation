@@ -17,7 +17,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
 from pages.base_page import BasePage
-from utils.case_trace import step
+from utils.case_trace import mark_recovered, step
 
 MODE_DESKTOP = "MEGA_MENU_HOVER"
 MODE_MOBILE = "DRAWER_ACCORDION"
@@ -494,8 +494,22 @@ class NavigationPage(BasePage):
 
     def open_menu(self) -> None:
         """Open the current strategy's navigation state and reveal its target link."""
-        with step("nav.open_menu"):
-            self.strategy().open_menu(self)
+        identity_before = self.document_identity()
+        for attempt in range(2):
+            try:
+                with step("nav.open_menu", attempt=attempt + 1):
+                    self.strategy().open_menu(self)
+            except Exception:
+                identity_after = self.document_identity()
+                if (attempt == 0 and identity_before is not None
+                        and identity_after is not None
+                        and identity_after != identity_before):
+                    identity_before = identity_after
+                    continue
+                raise
+            if attempt:
+                mark_recovered("NAV_PAGE_RELOAD_RECOVERY")
+            return
 
     def _close_drawer_menu(self) -> None:
         """Close a configured drawer; non-drawer strategies use a no-op strategy method."""

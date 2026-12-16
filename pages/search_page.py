@@ -12,7 +12,7 @@ from playwright.sync_api import expect
 from pages.base_page import BasePage
 from pages.home_page import HomePage
 from pages.navigation import NavigationPage
-from utils.case_trace import step
+from utils.case_trace import mark_recovered, step
 from utils.search_url_diagnostics import (
     DIAGNOSTIC_ATTRIBUTE,
     build_search_home_url_diagnostic,
@@ -278,14 +278,37 @@ class SearchPage(BasePage):
                 # the original assertion authoritative on any runtime variance.
                 pass
             raise error
-        if not self.is_open():
-            self._open_entry(home)
-        with step("search.ensure_session", case_id=case_id):
-            self.wait_open(timeout_ms=timeout_ms)
-            inp = self.input()
-            expect(inp).to_be_visible(timeout=timeout_ms)
-            expect(inp).to_be_enabled(timeout=timeout_ms)
-            expect(inp).to_be_editable(timeout=timeout_ms)
+        identity_before = self.document_identity()
+        for attempt in range(2):
+            try:
+                if not self.is_open():
+                    self._open_entry(home)
+                with step("search.ensure_session", case_id=case_id, attempt=attempt + 1):
+                    self.wait_open(timeout_ms=timeout_ms)
+                    inp = self.input()
+                    expect(inp).to_be_visible(timeout=timeout_ms)
+                    expect(inp).to_be_enabled(timeout=timeout_ms)
+                    expect(inp).to_be_editable(timeout=timeout_ms)
+                    open_after = self.is_open()
+            except Exception:
+                identity_after = self.document_identity()
+                if (attempt == 0 and identity_before is not None
+                        and identity_after is not None
+                        and identity_after != identity_before):
+                    identity_before = identity_after
+                    continue
+                raise
+            if open_after:
+                if attempt:
+                    mark_recovered("SEARCH_PAGE_RELOAD_RECOVERY")
+                return
+            identity_after = self.document_identity()
+            if (attempt == 0 and identity_before is not None
+                    and identity_after is not None
+                    and identity_after != identity_before):
+                identity_before = identity_after
+                continue
+            return
 
     def _home_url_matches(self, actual_url: str, configured_url: str, home: HomePage) -> bool:
         """Keep strict matching by default; opt in to an observed root-Home query.
