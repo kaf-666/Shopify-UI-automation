@@ -122,4 +122,4 @@ def test_full_case_registry_has_three_direct_samples_and_multi_cart() -> None:
     assert "WSMOKE-DIRECT-P2-01" in runner._cases
     assert "WSMOKE-DIRECT-P3-03" in runner._cases
     assert "WSMOKE-CART-MULTI-01" in runner._cases
-    assert runner._cases["WSMOKE-CART-MULTI-01"][1] == ["WSMOKE-DIRECT-P3-03"]
+    assert runner._cases["WSMOKE-CART-MULTI-01"][1] == []

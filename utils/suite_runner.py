@@ -14,6 +14,7 @@ from typing import List, Optional
 
 from utils.errors import CliConfigError, sanitize_message
 from utils.result import RunResult, ResultWriteError, ViewportResult, iso_now, write_results_json
+from utils.alert import build_alert_text
 from utils.junit import build_junit_xml
 from utils.safe_artifact_write import write_run_json, write_run_text
 
@@ -87,6 +88,10 @@ def write_fatal_results(
     )
     try:
         write_run_json(result.to_dict(), artifact_dir, "results.json")
+        try:
+            write_run_text(build_alert_text(result.to_dict()), artifact_dir, "alert.txt")
+        except ResultWriteError as exc:
+            print(f"ALERT_WRITE_FAILURE: {sanitize_message(exc)}")
         try:
             write_run_text(build_junit_xml(result.to_dict(), suite=suite), artifact_dir, "junit.xml")
         except ResultWriteError as exc:

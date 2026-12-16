@@ -20,6 +20,14 @@ from pages.home_page import HomePage
 from pages.navigation import NavigationPage
 from pages.product_page import ProductPage, PurchaseAreaReadinessError
 from pages.search_page import SearchPage, SearchResultNavigationError
+from utils.case_policy import (
+    MAX_CASE_ATTEMPTS,
+    case_criticality,
+    failure_layer_for,
+    first_failure_record,
+    is_retryable_layer,
+)
+from utils.case_trace import case_trace, mark_recovered, step
 from utils.result import CaseResult, iso_now
 from utils.smoke_case_contract import (
     READONLY_CASE_IDS,
@@ -183,6 +191,7 @@ class WebsiteSmokeReadonlyV1Runner:
         case_id: str,
         error: BaseException | None = None,
         trace_rel: Optional[str] = None,
+        packet_context: Optional[dict] = None,
     ) -> tuple[List[dict], Optional[str]]:
         if self.artifact_dir is None:
             return [], None
@@ -191,6 +200,7 @@ class WebsiteSmokeReadonlyV1Runner:
         if error is not None:
             try:
                 from utils.failure_packet import capture_failure_packet
+                context = packet_context or {}
                 packet, packet_error = capture_failure_packet(
                     self.page,
                     self.artifact_dir,
@@ -201,6 +211,13 @@ class WebsiteSmokeReadonlyV1Runner:
                     trace_path=trace_rel,
                     classification=getattr(error, "category", None)
                     or type(error).__name__,
+                    failure_layer=context.get("failure_layer"),
+                    criticality=context.get("criticality"),
+                    attempts=int(context.get("attempts", 1)),
+                    recovered=bool(context.get("recovered", False)),
+                    recovery_reason=context.get("recovery_reason"),
+                    first_failure=context.get("first_failure"),
+                    steps=context.get("steps"),
                 )
                 evidence.extend(packet)
                 if packet_error:
@@ -255,6 +272,7 @@ class WebsiteSmokeReadonlyV1Runner:
                     0,
                     detail=f"prerequisite not PASS: {dep}",
                     failure_classification="BLOCKED_BY_DEPENDENCY",
+                    criticality=case_criticality(case_id),
                     blocked_by=[dep],
                 )
                 return
@@ -265,95 +283,173 @@ class WebsiteSmokeReadonlyV1Runner:
             guard.set_scope(self.viewport, self._journey, case_id)
         started_ts = iso_now()
         started = time.perf_counter()
-        self._begin_trace(case_id)
+        state_before = dict(self.state) if isinstance(getattr(self, "state", None), dict) else None
+        attempts = 0
+        first_failure = None
         try:
-            case_result: Optional[CaseResult]
-            try:
-                detail = fn()
-                duration = int((time.perf_counter() - started) * 1000)
-                case_result = CaseResult(
-                    case_id,
-                    name,
-                    STATUS_PASS,
-                    started_ts,
-                    iso_now(),
-                    duration,
-                    detail=detail or "",
-                )
-            except FlowError as exc:
-                trace_rel = self._end_trace(case_id, keep=True)
-                cf_now = self._cf_detected()
-                duration = int((time.perf_counter() - started) * 1000)
-                evidence, ev_error = self._capture_evidence(case_id, exc, trace_rel)
-                category = "PAGE_LOAD_FAILURE" if cf_now else exc.category
-                detail = (
-                    f"AUTOMATION_ACCESS: Cloudflare Stability Failure | {exc}"
-                    if cf_now
-                    else str(exc)
-                )
-                case_result = CaseResult(
-                    case_id,
-                    name,
-                    STATUS_FAIL,
-                    started_ts,
-                    iso_now(),
-                    duration,
-                    detail=detail,
-                    failure_classification=category,
-                    evidence=evidence,
-                    evidence_capture_error=ev_error,
-                )
-            except Exception as exc:  # noqa: BLE001 — case isolation is the contract
-                trace_rel = self._end_trace(case_id, keep=True)
-                cf_now = self._cf_detected()
-                duration = int((time.perf_counter() - started) * 1000)
-                evidence, ev_error = self._capture_evidence(case_id, exc, trace_rel)
-                category = "PAGE_LOAD_FAILURE" if cf_now else type(exc).__name__
-                detail = (
-                    f"AUTOMATION_ACCESS: Cloudflare Stability Failure | "
-                    f"{type(exc).__name__}: {exc}"
-                    if cf_now
-                    else f"{type(exc).__name__}: {exc}"
-                )
-                case_result = CaseResult(
-                    case_id,
-                    name,
-                    STATUS_FAIL,
-                    started_ts,
-                    iso_now(),
-                    duration,
-                    detail=detail,
-                    failure_classification=category,
-                    evidence=evidence,
-                    evidence_capture_error=ev_error,
-                )
+            while True:
+                attempts += 1
+                self._begin_trace(case_id)
+                trace = None
+                detail = None
+                failure = None
+                try:
+                    with case_trace() as trace:
+                        with step(f"case.{case_id}"):
+                            detail = fn()
+                except FlowError as exc:
+                    failure = ("flow", exc)
+                except Exception as exc:  # noqa: BLE001 — case isolation is the contract
+                    failure = ("unexpected", exc)
 
-            violations = guard.violations_since(violation_start) if guard is not None else []
-            if violations:
-                violation = violations[0]
+                violations = guard.violations_since(violation_start) if guard is not None else []
+                if violations:
+                    violation = violations[0]
+                    trace_rel = self._end_trace(case_id, keep=True)
+                    mutation_error = FlowError(
+                        "READONLY_MUTATION_VIOLATION",
+                        ReadonlyMutationGuard.safe_detail(violation),
+                    )
+                    layer = failure_layer_for("READONLY_MUTATION_VIOLATION")
+                    recovery_reason = (
+                        "; ".join(trace.recovery_reasons)
+                        if trace and trace.recovery_reasons else None
+                    )
+                    packet_context = {
+                        "failure_layer": layer,
+                        "criticality": case_criticality(case_id),
+                        "attempts": attempts,
+                        "recovered": bool(trace and trace.recovered),
+                        "recovery_reason": recovery_reason,
+                        "first_failure": first_failure,
+                        "steps": trace.snapshot() if trace else [],
+                    }
+                    evidence, ev_error = self._capture_evidence(
+                        case_id, mutation_error, trace_rel, packet_context
+                    )
+                    self.results[case_id] = CaseResult(
+                        case_id,
+                        name,
+                        STATUS_FAIL,
+                        started_ts,
+                        iso_now(),
+                        int((time.perf_counter() - started) * 1000),
+                        detail=ReadonlyMutationGuard.safe_detail(violation),
+                        failure_classification="READONLY_MUTATION_VIOLATION",
+                        failure_layer=layer,
+                        criticality=case_criticality(case_id),
+                        attempts=attempts,
+                        recovered=bool(trace and trace.recovered),
+                        recovery_reason=recovery_reason,
+                        first_failure=first_failure,
+                        steps=trace.snapshot() if trace else [],
+                        evidence=evidence,
+                        evidence_capture_error=ev_error,
+                    )
+                    return
+
+                if failure is None:
+                    self._end_trace(case_id, keep=False)
+                    duration = int((time.perf_counter() - started) * 1000)
+                    reasons = list(trace.recovery_reasons) if trace else []
+                    if attempts > 1 and "INFRA_RETRY" not in reasons:
+                        reasons.append("INFRA_RETRY")
+                    recovery_reason = "; ".join(reasons) if reasons else None
+                    self.results[case_id] = CaseResult(
+                        case_id,
+                        name,
+                        STATUS_PASS,
+                        started_ts,
+                        iso_now(),
+                        duration,
+                        detail=detail or "",
+                        criticality=case_criticality(case_id),
+                        attempts=attempts,
+                        recovered=bool((trace and trace.recovered) or attempts > 1),
+                        recovery_reason=recovery_reason,
+                        first_failure=first_failure,
+                        steps=trace.snapshot() if trace else [],
+                    )
+                    return
+
+                kind, exc = failure
+                cf_now = self._cf_detected()
+                category = "PAGE_LOAD_FAILURE" if cf_now else (
+                    exc.category if kind == "flow" else type(exc).__name__
+                )
+                layer = failure_layer_for(
+                    category, cf_interruption=cf_now, exc_name=type(exc).__name__
+                )
+                if attempts < MAX_CASE_ATTEMPTS and is_retryable_layer(layer):
+                    first_failure = first_failure or {
+                        **first_failure_record(
+                            category,
+                            layer,
+                            str(exc) if kind == "flow" else f"{type(exc).__name__}: {exc}",
+                        ),
+                        "attempt": attempts,
+                    }
+                    self._end_trace(case_id, keep=False)
+                    if cf_now:
+                        self._mark_cf()
+                    if state_before is not None:
+                        self.state.clear()
+                        self.state.update(state_before)
+                    continue
+
                 trace_rel = self._end_trace(case_id, keep=True)
-                mutation_error = FlowError(
-                    "READONLY_MUTATION_VIOLATION",
-                    ReadonlyMutationGuard.safe_detail(violation),
+                if cf_now:
+                    self._mark_cf()
+                duration = int((time.perf_counter() - started) * 1000)
+                recovery_reason = (
+                    "; ".join(trace.recovery_reasons)
+                    if trace and trace.recovery_reasons else None
                 )
+                packet_context = {
+                    "failure_layer": layer,
+                    "criticality": case_criticality(case_id),
+                    "attempts": attempts,
+                    "recovered": bool(trace and trace.recovered),
+                    "recovery_reason": recovery_reason,
+                    "first_failure": first_failure,
+                    "steps": trace.snapshot() if trace else [],
+                }
                 evidence, ev_error = self._capture_evidence(
-                    case_id, mutation_error, trace_rel
+                    case_id, exc, trace_rel, packet_context
                 )
+                if kind == "flow":
+                    detail = (
+                        f"AUTOMATION_ACCESS: Cloudflare Stability Failure | {exc}"
+                        if cf_now
+                        else str(exc)
+                    )
+                else:
+                    detail = (
+                        f"AUTOMATION_ACCESS: Cloudflare Stability Failure | "
+                        f"{type(exc).__name__}: {exc}"
+                        if cf_now
+                        else f"{type(exc).__name__}: {exc}"
+                    )
                 self.results[case_id] = CaseResult(
                     case_id,
                     name,
                     STATUS_FAIL,
                     started_ts,
                     iso_now(),
-                    int((time.perf_counter() - started) * 1000),
-                    detail=ReadonlyMutationGuard.safe_detail(violation),
-                    failure_classification="READONLY_MUTATION_VIOLATION",
+                    duration,
+                    detail=detail,
+                    failure_classification=category,
+                    failure_layer=layer,
+                    criticality=case_criticality(case_id),
+                    attempts=attempts,
+                    recovered=bool(trace and trace.recovered),
+                    recovery_reason=recovery_reason,
+                    first_failure=first_failure,
+                    steps=trace.snapshot() if trace else [],
                     evidence=evidence,
                     evidence_capture_error=ev_error,
                 )
-            else:
-                self._end_trace(case_id, keep=False)
-                self.results[case_id] = case_result
+                return
         finally:
             self._end_trace(case_id, keep=False)
             if guard is not None:
@@ -379,9 +475,46 @@ class WebsiteSmokeReadonlyV1Runner:
     def _journey_cases(self, journey: str) -> List[str]:
         return [case_id for case_id, (_name, _deps, group, _fn) in self._cases.items() if group == journey]
 
+    def _close_journey_page(self, page) -> None:
+        if page is None or page is getattr(self.runtime, "page", None):
+            return
+        boundary = None
+        try:
+            from utils.request_boundary import ensure_request_boundary
+            if self._context is not None:
+                boundary = ensure_request_boundary(self._context)
+        except Exception:
+            boundary = None
+        if boundary is not None:
+            boundary.begin_page_disposal([page])
+        try:
+            try:
+                page.close()
+            except Exception:
+                pass
+        finally:
+            if boundary is not None:
+                boundary.end_page_disposal([page])
+
+    def _start_journey_page(self) -> None:
+        create = getattr(self.runtime, "new_business_page", None)
+        if not callable(create) or self._context is None:
+            return
+        old = self.page
+        try:
+            new_page = create()
+        except Exception:
+            return
+        if new_page is None or new_page is old:
+            return
+        self._close_journey_page(old)
+        self.page = new_page
+        self.flow = self._build_flow(new_page)
+
     def _run_journey(self, journey: str) -> None:
         """按注册表顺序执行 Journey；失败只阻塞其内部后继 Case。"""
         self._journey = journey
+        self._start_journey_page()
         for case_id in self._journey_cases(journey):
             name, deps, _group, fn = self._cases[case_id]
             self._run_case(case_id, name, deps, fn)
@@ -507,6 +640,8 @@ class WebsiteSmokeReadonlyV1Runner:
                 case_id="RSMOKE-SEARCH-02",
                 browser=self.runtime.engine,
             )
+            if recovered:
+                mark_recovered("SEARCH_SESSION_RECOVERY")
             search.wait_predictive_ready()
         except Exception as exc:
             if self._cf_detected():

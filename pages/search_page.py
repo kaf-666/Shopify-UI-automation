@@ -12,6 +12,7 @@ from playwright.sync_api import expect
 from pages.base_page import BasePage
 from pages.home_page import HomePage
 from pages.navigation import NavigationPage
+from utils.case_trace import step
 from utils.search_url_diagnostics import (
     DIAGNOSTIC_ATTRIBUTE,
     build_search_home_url_diagnostic,
@@ -45,10 +46,11 @@ class SearchPage(BasePage):
         站点抗干扰：首页加载后短暂停留再交互（与人工浏览节奏一致，
         降低 Cloudflare 托管挑战触发概率）。
         """
-        home = HomePage(self.page, self.site_config, self.viewport)
-        home.open()
-        home.wait_core_ready()
-        self.ensure_search_session_open(home, case_id=case_id, browser=browser)
+        with step("search.open_from_home"):
+            home = HomePage(self.page, self.site_config, self.viewport)
+            home.open()
+            home.wait_core_ready()
+            self.ensure_search_session_open(home, case_id=case_id, browser=browser)
 
     # ------------------------------------------------------------------ 控件
     def container(self):
@@ -161,10 +163,11 @@ class SearchPage(BasePage):
                 if not self.input().is_visible():
                     raise SearchSessionReloaded("search input lost visibility")
                 try:
-                    if str(self.page_config().get("submit_strategy") or "enter") == "button":
-                        run_navigation(self.page, lambda: self.submit_button().click(), timeout_ms=15000)
-                    else:
-                        run_navigation(self.page, lambda: self.input().press("Enter"), timeout_ms=15000)
+                    with step("search.submit_action", attempt=attempt + 1):
+                        if str(self.page_config().get("submit_strategy") or "enter") == "button":
+                            run_navigation(self.page, lambda: self.submit_button().click(), timeout_ms=15000)
+                        else:
+                            run_navigation(self.page, lambda: self.input().press("Enter"), timeout_ms=15000)
                 except PlaywrightTimeoutError:
                     raise SearchSessionReloaded("search submit did not navigate") from None
                 if self._watch_navigation():
@@ -204,7 +207,8 @@ class SearchPage(BasePage):
                         pass
             if attempt == 0:
                 recovered = True
-                self._reopen_session(case_id=case_id, browser=browser)
+                with step("search.reopen_session", attempt=attempt + 1):
+                    self._reopen_session(case_id=case_id, browser=browser)
                 if query is not None:
                     self.fill_query(query)
                 continue
@@ -276,11 +280,12 @@ class SearchPage(BasePage):
             raise error
         if not self.is_open():
             self._open_entry(home)
-        self.wait_open(timeout_ms=timeout_ms)
-        inp = self.input()
-        expect(inp).to_be_visible(timeout=timeout_ms)
-        expect(inp).to_be_enabled(timeout=timeout_ms)
-        expect(inp).to_be_editable(timeout=timeout_ms)
+        with step("search.ensure_session", case_id=case_id):
+            self.wait_open(timeout_ms=timeout_ms)
+            inp = self.input()
+            expect(inp).to_be_visible(timeout=timeout_ms)
+            expect(inp).to_be_enabled(timeout=timeout_ms)
+            expect(inp).to_be_editable(timeout=timeout_ms)
 
     def _home_url_matches(self, actual_url: str, configured_url: str, home: HomePage) -> bool:
         """Keep strict matching by default; opt in to an observed root-Home query.
@@ -392,12 +397,13 @@ class SearchPage(BasePage):
 
     def wait_results(self, timeout_ms: int = 15_000) -> None:
         """等待结果就绪：出现结果卡片（>0）或空态文案（0 results found）。"""
-        deadline = time.monotonic() + timeout_ms / 1000
-        while time.monotonic() < deadline:
-            if self.result_count() > 0 or self.no_result_state() is not None:
-                return
-            self.page.wait_for_timeout(250)
-        raise TimeoutError("Search results did not settle (no grid and no empty state)")
+        with step("search.wait_results"):
+            deadline = time.monotonic() + timeout_ms / 1000
+            while time.monotonic() < deadline:
+                if self.result_count() > 0 or self.no_result_state() is not None:
+                    return
+                self.page.wait_for_timeout(250)
+            raise TimeoutError("Search results did not settle (no grid and no empty state)")
 
     def current_query(self) -> Optional[str]:
         """从 URL 读取当前 q 参数（已解码），无 q 参数返回 None。"""
@@ -407,10 +413,11 @@ class SearchPage(BasePage):
     # ------------------------------------------------------------ Predictive
     def wait_predictive_ready(self, timeout_ms: int = 4_000) -> None:
         """等待 predictive 建议渲染完成（供观察读取；会话被重载时忽略）。"""
-        try:
-            self._wait_submit_ready(timeout_ms)
-        except SearchSessionReloaded:
-            pass
+        with step("search.wait_predictive_ready"):
+            try:
+                self._wait_submit_ready(timeout_ms)
+            except SearchSessionReloaded:
+                pass
 
     def predictive_results(self):
         """返回可选 predictive 建议容器。"""
@@ -470,7 +477,8 @@ class SearchPage(BasePage):
         deadline = time.monotonic() + timeout_ms / 1000
         actual_page = None
         try:
-            run_navigation(current_page, link.click, timeout_ms=timeout_ms)
+            with step("search.open_result", index=index):
+                run_navigation(current_page, link.click, timeout_ms=timeout_ms)
 
             if created_pages:
                 actual_page = created_pages[-1]

@@ -17,6 +17,8 @@ from playwright.sync_api import expect
 
 from pages.base_page import BasePage
 from pages.home_page import HomePage
+from utils.actionability import ElementObscuredError
+from utils.case_trace import mark_recovered, step
 
 DRAWER_OPEN_TIMEOUT_MS = 15_000
 # Themes can schedule the promotion dialog one or more frames after the cart
@@ -309,14 +311,15 @@ class CartDrawer(BasePage):
 
     def remove_item(self, index: int = 0) -> None:
         """通过真实 UI 点击第 index 个商品行的移除控件。"""
-        remove = self._item_locator(
-            index,
-            "remove",
-            ".cart__remove, .cart__remove-button, a[href*='/cart/change'], button[name='remove']",
-        )
-        if remove.count() == 0:
-            raise RuntimeError(f"No remove control found on cart item {index}")
-        remove.click()
+        with step("cart.remove_item", index=index):
+            remove = self._item_locator(
+                index,
+                "remove",
+                ".cart__remove, .cart__remove-button, a[href*='/cart/change'], button[name='remove']",
+            )
+            if remove.count() == 0:
+                raise RuntimeError(f"No remove control found on cart item {index}")
+            remove.click()
 
     # ------------------------------------------------------------ Checkout
     def checkout_button(self):
@@ -331,12 +334,13 @@ class CartDrawer(BasePage):
 
     def checkout(self) -> None:
         """通过抽屉内标准 Checkout 控件进入 Shopify Checkout（真实 UI 点击）。"""
-        self.ensure_drawer_ready()
-        btn = self.checkout_button()
-        if not (btn.count() and btn.is_visible() and btn.is_enabled()):
-            raise RuntimeError("standard checkout button not available")
-        from utils.request_boundary import run_navigation
-        run_navigation(self.page, btn.click)
+        with step("cart.checkout"):
+            self.ensure_drawer_ready()
+            btn = self.checkout_button()
+            if not (btn.count() and btn.is_visible() and btn.is_enabled()):
+                raise RuntimeError("standard checkout button not available")
+            from utils.request_boundary import run_navigation
+            run_navigation(self.page, btn.click)
 
     # ------------------------------------------------------------ 数量控件
     def quantity_input(self, index: int = 0):
@@ -356,23 +360,25 @@ class CartDrawer(BasePage):
 
     def increase_quantity(self, index: int = 0) -> None:
         """真实 UI 点击 + 并等待数量更新请求完成与 DOM 变化。"""
-        self.ensure_drawer_ready()
-        btn = self.quantity_increase_button(index)
-        if not (btn.count() and btn.is_visible() and btn.is_enabled()):
-            raise RuntimeError("quantity increase button not available")
-        before = self.get_item_quantity(index)
-        self._click_quantity_control(btn, index, before)
+        with step("cart.increase_quantity", index=index):
+            self.ensure_drawer_ready()
+            btn = self.quantity_increase_button(index)
+            if not (btn.count() and btn.is_visible() and btn.is_enabled()):
+                raise RuntimeError("quantity increase button not available")
+            before = self.get_item_quantity(index)
+            self._click_quantity_control(btn, index, before)
 
     def decrease_quantity(self, index: int = 0) -> None:
         """真实 UI 点击 - 并等待数量更新请求完成与 DOM 变化。"""
-        self.ensure_drawer_ready()
-        btn = self.quantity_decrease_button(index)
-        if not (btn.count() and btn.is_visible()):
-            raise RuntimeError("quantity decrease button not available")
-        if btn.is_disabled():
-            raise RuntimeError("quantity decrease button is disabled")
-        before = self.get_item_quantity(index)
-        self._click_quantity_control(btn, index, before)
+        with step("cart.decrease_quantity", index=index):
+            self.ensure_drawer_ready()
+            btn = self.quantity_decrease_button(index)
+            if not (btn.count() and btn.is_visible()):
+                raise RuntimeError("quantity decrease button not available")
+            if btn.is_disabled():
+                raise RuntimeError("quantity decrease button is disabled")
+            before = self.get_item_quantity(index)
+            self._click_quantity_control(btn, index, before)
 
     def _promotion_dialog_visible(self) -> bool:
         selectors = self.page_config().get("selectors") or {}
@@ -629,35 +635,33 @@ class CartDrawer(BasePage):
         self.wait_item()
 
     def _click_quantity_button(self, btn, diagnostic: dict) -> None:
-        """Click a quantity control, recovering from a stale drawer overlay.
+        """Click a quantity control with at most one explicit pointer recovery.
 
-        Some themes leave the cart ``<form>`` above the quantity controls after
-        a post-quantity promotion dialog reopens the drawer. The button remains
-        visible and enabled, but Playwright refuses the pointer click because
-        the ancestor form receives the hit. A trial click detects that state
-        before the driver's 30-second actionability wait. After re-checking the
-        drawer, dispatch the button's own click handler. The caller still waits
-        for a ``/cart/change`` or ``/cart/update`` POST and asserts both UI and
-        backend quantity, so this recovery does not weaken the business check.
+        A visible/enabled control can still be covered after a promotion
+        dialog reopens the drawer. We may repair the drawer shell and retry the
+        real pointer click once, but never dispatch a synthetic DOM click:
+        if the control remains covered, the user cannot click it either.
         """
         diagnostic["quantity_click_method"] = "POINTER"
-        try:
-            btn.click(trial=True, timeout=QUANTITY_CLICK_TRIAL_TIMEOUT_MS)
-        except PlaywrightTimeoutError as exc:
-            if "intercepts pointer events" not in str(exc):
-                raise
-            self.ensure_drawer_ready()
-            diagnostic["quantity_click_method"] = "DOM_CLICK"
-            btn.evaluate("element => element.click()")
-            return
-        try:
-            btn.click(timeout=QUANTITY_CLICK_TIMEOUT_MS)
-        except PlaywrightTimeoutError as exc:
-            if "intercepts pointer events" not in str(exc):
-                raise
-            self.ensure_drawer_ready()
-            diagnostic["quantity_click_method"] = "DOM_CLICK"
-            btn.evaluate("element => element.click()")
+        for attempt in range(2):
+            diagnostic["quantity_click_attempts"] = attempt + 1
+            try:
+                btn.click(trial=True, timeout=QUANTITY_CLICK_TRIAL_TIMEOUT_MS)
+                btn.click(timeout=QUANTITY_CLICK_TIMEOUT_MS)
+                if attempt:
+                    diagnostic["quantity_click_recovery"] = "DRAWER_READY_RETRY"
+                    mark_recovered("QUANTITY_DRAWER_READY_RETRY")
+                return
+            except PlaywrightTimeoutError as exc:
+                if "intercepts pointer events" not in str(exc):
+                    raise
+                if attempt == 0:
+                    diagnostic["quantity_click_recovery"] = "DRAWER_READY_RETRY_ATTEMPTED"
+                    self.ensure_drawer_ready()
+                    continue
+                raise ElementObscuredError(
+                    "quantity control", str(exc)
+                ) from exc
 
     def _wait_quantity_key_sync(
         self,

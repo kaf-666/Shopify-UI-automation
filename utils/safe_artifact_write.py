@@ -17,7 +17,7 @@ from pathlib import Path, PureWindowsPath
 from utils.result import ResultWriteError
 
 TEXT_PATHS = {
-    "summary.html", "summary.css", "junit.xml",
+    "summary.html", "summary.css", "junit.xml", "alert.txt",
     "traffic/requests.jsonl", "traffic/summary.txt",
 }
 JSON_PATHS = {"results.json", "desktop/cart-cleanup.json", "mobile/cart-cleanup.json",

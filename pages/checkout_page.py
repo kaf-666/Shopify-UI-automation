@@ -24,6 +24,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
 from pages.base_page import BasePage
+from utils.case_trace import mark_recovered, step
 
 
 class _CheckoutProposalTracker:
@@ -233,7 +234,8 @@ class CheckoutPage(BasePage):
         Shopify Checkout 为 React 应用：URL/根容器先出现，
         表单与折叠控件随后渲染；过早交互会被渲染窗口吞掉。
         """
-        expect(self.contact_section()).to_be_visible(timeout=timeout_ms)
+        with step("checkout.wait_checkout_settled", timeout_ms=timeout_ms):
+            expect(self.contact_section()).to_be_visible(timeout=timeout_ms)
 
     def wait_order_summary(self, timeout_ms: int = 15_000) -> None:
         """Wait until the checkout order summary has rendered.
@@ -243,14 +245,15 @@ class CheckoutPage(BasePage):
         visible can observe neither the summary text nor its role=cell rows.
         """
         deadline = time.monotonic() + max(0, int(timeout_ms)) / 1000.0
-        while True:
-            if self.has_order_summary() or self._cells().count() > 0:
-                return
-            now = time.monotonic()
-            if now >= deadline:
-                raise TimeoutError("checkout order summary did not appear")
-            remaining_ms = max(1, int((deadline - now) * 1000))
-            self.page.wait_for_timeout(min(100, remaining_ms))
+        with step("checkout.wait_order_summary", timeout_ms=timeout_ms):
+            while True:
+                if self.has_order_summary() or self._cells().count() > 0:
+                    return
+                now = time.monotonic()
+                if now >= deadline:
+                    raise TimeoutError("checkout order summary did not appear")
+                remaining_ms = max(1, int((deadline - now) * 1000))
+                self.page.wait_for_timeout(min(100, remaining_ms))
 
     def ensure_order_summary_visible(self) -> None:
         """必要时通过真实 UI 展开 Order Summary（移动端默认折叠）。
@@ -258,19 +261,22 @@ class CheckoutPage(BasePage):
         React 渲染窗口可能吞掉首次点击（状态被重置），
         有界重试同一真实手势（≤2 次），以单元格可见为准。
         """
-        if self.cells_visible():
-            return
-        toggle = self.summary_toggle()
-        if not (toggle.count() and toggle.is_visible()):
-            raise RuntimeError("order summary not visible and no toggle found")
-        for _attempt in range(2):
-            toggle.click()
-            try:
-                expect(self._cells().filter(visible=True).first).to_be_visible(timeout=6_000)
+        with step("checkout.ensure_order_summary_visible"):
+            if self.cells_visible():
                 return
-            except PlaywrightTimeoutError:
-                pass
-        raise TimeoutError("order summary did not expand after toggle click")
+            toggle = self.summary_toggle()
+            if not (toggle.count() and toggle.is_visible()):
+                raise RuntimeError("order summary not visible and no toggle found")
+            for attempt in range(2):
+                toggle.click()
+                try:
+                    expect(self._cells().filter(visible=True).first).to_be_visible(timeout=6_000)
+                    if attempt:
+                        mark_recovered("ORDER_SUMMARY_TOGGLE_RETRY")
+                    return
+                except PlaywrightTimeoutError:
+                    pass
+            raise TimeoutError("order summary did not expand after toggle click")
 
     def order_summary_text(self) -> str:
         """Order Summary 区域全文（归一化空白；用于存在性与价格观察）。"""
@@ -372,13 +378,14 @@ class CheckoutPage(BasePage):
     # ------------------------------------------------------------------ 等待
     def wait_checkout_context(self, timeout_ms: int = 25_000) -> None:
         """等待进入 Checkout 上下文：URL 含 /checkout 且根容器出现。"""
-        try:
-            self.page.wait_for_url(lambda url: "/checkout" in str(url), timeout=timeout_ms)
-            expect(self.checkout_root()).to_be_attached(timeout=timeout_ms)
-        except PlaywrightTimeoutError as exc:
-            raise TimeoutError(
-                f"checkout context not reached (url={self.page.url[:120]})"
-            ) from exc
+        with step("checkout.wait_checkout_context", timeout_ms=timeout_ms):
+            try:
+                self.page.wait_for_url(lambda url: "/checkout" in str(url), timeout=timeout_ms)
+                expect(self.checkout_root()).to_be_attached(timeout=timeout_ms)
+            except PlaywrightTimeoutError as exc:
+                raise TimeoutError(
+                    f"checkout context not reached (url={self.page.url[:120]})"
+                ) from exc
 
     # ---------------------------------------------------- Checkout cart sync
     def observe_cart_sync(self) -> None:
@@ -414,18 +421,19 @@ class CheckoutPage(BasePage):
         timeout_seconds = max(0, int(timeout_ms)) / 1000.0
         quiet_seconds = max(0, int(quiet_ms)) / 1000.0
         deadline = time.monotonic() + timeout_seconds
-        while True:
-            tracker = self._proposal_tracker
-            now = time.monotonic()
-            if tracker.seen > 0 and tracker.pending == 0 and (
-                now - tracker.last_event
-            ) >= quiet_seconds:
-                return "SETTLED"
-            if now >= deadline:
-                if tracker.seen == 0:
-                    return "NOT_OBSERVED"
-                return "TIMEOUT_PENDING" if tracker.pending else "TIMEOUT_SEEN"
-            try:
-                self.page.wait_for_timeout(100)
-            except Exception:
-                return "UNAVAILABLE"
+        with step("checkout.wait_cart_sync", timeout_ms=timeout_ms):
+            while True:
+                tracker = self._proposal_tracker
+                now = time.monotonic()
+                if tracker.seen > 0 and tracker.pending == 0 and (
+                    now - tracker.last_event
+                ) >= quiet_seconds:
+                    return "SETTLED"
+                if now >= deadline:
+                    if tracker.seen == 0:
+                        return "NOT_OBSERVED"
+                    return "TIMEOUT_PENDING" if tracker.pending else "TIMEOUT_SEEN"
+                try:
+                    self.page.wait_for_timeout(100)
+                except Exception:
+                    return "UNAVAILABLE"

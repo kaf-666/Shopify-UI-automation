@@ -47,6 +47,7 @@ from utils.browser import close_browser, create_browser, load_settings
 from utils.config import resolve_url
 from utils.errors import CliConfigError, sanitize_message
 from utils.safe_artifact_write import write_run_json, write_run_text
+from utils.alert import build_alert_text
 from utils.junit import build_junit_xml
 from utils.run_summary import write_summary
 from utils.run_context import load_context, claim_context
@@ -123,7 +124,10 @@ class PartialViewportResult(ViewportResult):
         return {**super().to_dict(), "partial": True}
 
 
-def _build_viewport_result(vp, results, runner, metadata, started_at, started, *, partial=False):
+def _build_viewport_result(
+    vp, results, runner, metadata, started_at, started, *, partial=False,
+    fatal_error=None,
+):
     counts = count_statuses(results)
     mutation = _runner_mutation_summary(runner)
     expected_ids = tuple(getattr(runner, "expected_case_ids", None)
@@ -145,7 +149,7 @@ def _build_viewport_result(vp, results, runner, metadata, started_at, started, *
                  "detail": runner.cleanup_error or runner.cleanup_detail,
                  "journeys": runner.cleanup_reports, "audit_path": runner.cleanup_artifact,
                  **(runner.cleanup_contract_snapshot() if hasattr(runner, "cleanup_contract_snapshot") else {})},
-        cases=results, mutation_summary=mutation,
+        cases=results, mutation_summary=mutation, fatal_error=fatal_error,
     )
 
 
@@ -340,6 +344,10 @@ def _write_run_result(
     try:
         write_run_json(result.to_dict(), artifact_dir, "results.json")
         try:
+            write_run_text(build_alert_text(result.to_dict()), artifact_dir, "alert.txt")
+        except ResultWriteError as exc:
+            print(f"ALERT_WRITE_FAILURE: {sanitize_message(exc)}")
+        try:
             write_run_text(
                 build_junit_xml(result.to_dict(), suite="website_smoke_v1"),
                 artifact_dir,
@@ -476,14 +484,16 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print(f"=== {site} Website Smoke V1 ===")
     print()
-    try:
-        for vp in viewports:
-            vp_started_ts = iso_now()
-            vp_started = time.perf_counter()
-            mutation_policy = TransactionalMutationPolicy(
-                _traffic_first_party_hosts(site_cfg, base_url),
-                canonical_origin=base_url,
-            )
+    fatal_error = None
+    fatal_exit_code = 0
+    for vp in viewports:
+        vp_started_ts = iso_now()
+        vp_started = time.perf_counter()
+        mutation_policy = TransactionalMutationPolicy(
+            _traffic_first_party_hosts(site_cfg, base_url),
+            canonical_origin=base_url,
+        )
+        try:
             results, runner, runtime_meta = run_viewport(
                 vp,
                 artifact_dir,
@@ -498,17 +508,40 @@ def main(argv: Optional[List[str]] = None) -> int:
             mutation_summaries.append(viewport_result.mutation_summary)
             vp_results.append(viewport_result)
             print_viewport(vp, results, runner)
-    except Exception as exc:  # retain completed and genuinely executed partial state
-        if isinstance(exc, PartialViewportFailure):
+        except PartialViewportFailure as exc:
+            # Preserve this viewport's partial cases, then continue with the
+            # remaining viewport instead of dropping its independent result.
             runner, runtime_meta = exc.runner, exc.metadata
             runtime_by_viewport[vp] = runtime_meta
+            classification, exit_code = _fatal_classification(exc.original)
+            failure = {
+                "classification": classification,
+                "message": sanitize_message(exc.original),
+            }
             partial = _build_viewport_result(
                 vp, list(runner.results.values()), runner, runtime_meta,
-                vp_started_ts, vp_started, partial=True)
+                vp_started_ts, vp_started, partial=True, fatal_error=failure)
             vp_results.append(partial)
             mutation_summaries.append(partial.mutation_summary)
-            exc = exc.original
-        classification, exit_code = _fatal_classification(exc)
+            print_viewport(vp, list(runner.results.values()), runner)
+            if fatal_error is None:
+                fatal_error, fatal_exit_code = failure, exit_code
+            else:
+                fatal_exit_code = max(fatal_exit_code, exit_code)
+        except Exception as exc:
+            # Startup/creation failure: retain other viewports but do not
+            # invent cases for the viewport that never started.
+            classification, exit_code = _fatal_classification(exc)
+            if fatal_error is None:
+                fatal_error = {
+                    "classification": classification,
+                    "message": sanitize_message(exc),
+                }
+                fatal_exit_code = exit_code
+            else:
+                fatal_exit_code = max(fatal_exit_code, exit_code)
+
+    if fatal_error is not None:
         partial_mutation_summary = merge_transactional_mutation_summaries(mutation_summaries)
         print_mutation_fingerprints(partial_mutation_summary)
         print_known_blocked_side_effects(partial_mutation_summary)
@@ -523,12 +556,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             runtime={"viewports": runtime_by_viewport},
             execution_context=context["identity"] if context else None,
             mutation_summary=partial_mutation_summary,
-            fatal_error={"classification": classification, "message": sanitize_message(exc)},
+            fatal_error=fatal_error,
         )
-        print(f"FATAL_ERROR [{classification}]: {sanitize_message(exc)}")
+        print(
+            f"FATAL_ERROR [{fatal_error['classification']}]: "
+            f"{sanitize_message(fatal_error['message'])}"
+        )
         _write_traffic_inventory(traffic_inventory, artifact_dir)
         _write_traffic_reduction(traffic_reduction, artifact_dir)
-        return exit_code
+        return fatal_exit_code
 
     total_counts = {
         "pass": sum(v.summary["pass"] for v in vp_results),

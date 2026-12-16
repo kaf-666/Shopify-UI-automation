@@ -17,6 +17,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
 from pages.base_page import BasePage
+from utils.case_trace import step
 
 MODE_DESKTOP = "MEGA_MENU_HOVER"
 MODE_MOBILE = "DRAWER_ACCORDION"
@@ -493,7 +494,8 @@ class NavigationPage(BasePage):
 
     def open_menu(self) -> None:
         """Open the current strategy's navigation state and reveal its target link."""
-        self.strategy().open_menu(self)
+        with step("nav.open_menu"):
+            self.strategy().open_menu(self)
 
     def _close_drawer_menu(self) -> None:
         """Close a configured drawer; non-drawer strategies use a no-op strategy method."""
@@ -516,7 +518,8 @@ class NavigationPage(BasePage):
 
     def wait_ready(self, timeout_ms: int = 12_000) -> None:
         """Wait for the configured navigation strategy's entry controls."""
-        self.strategy().wait_ready(self, timeout_ms)
+        with step("nav.wait_ready", timeout_ms=timeout_ms):
+            self.strategy().wait_ready(self, timeout_ms)
 
     def _wait_desktop_ready(self, timeout_ms: int) -> None:
         expect(self.header()).to_be_visible(timeout=timeout_ms)
@@ -595,8 +598,9 @@ class NavigationPage(BasePage):
         source_page.context.on("page", capture_page)
         try:
             from utils.request_boundary import run_navigation
-            run_navigation(source_page, target.click)
-            self._resolve_clicked_page(source_page, created_pages, path, source_url)
+            with step("nav.open_collection", path=path):
+                run_navigation(source_page, target.click)
+                self._resolve_clicked_page(source_page, created_pages, path, source_url)
         except Exception as exc:
             if created_pages and not isinstance(exc, NavigationCollectionError):
                 self.page = created_pages[-1]

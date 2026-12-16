@@ -54,6 +54,17 @@ def _page_snapshot(page) -> tuple[dict, Optional[str]]:
     return info, None
 
 
+def _safe_record(value):
+    if isinstance(value, dict):
+        return {
+            str(key): sanitize_message(item) if isinstance(item, str) else _safe_record(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_safe_record(item) for item in value[:30]]
+    return value
+
+
 def capture_failure_packet(
     page,
     artifact_dir: Path,
@@ -64,13 +75,20 @@ def capture_failure_packet(
     diagnostics=None,
     trace_path: Optional[str] = None,
     classification: Optional[str] = None,
+    failure_layer: Optional[str] = None,
+    criticality: Optional[str] = None,
+    attempts: int = 1,
+    recovered: bool = False,
+    recovery_reason: Optional[str] = None,
+    first_failure: Optional[dict] = None,
+    steps: Optional[list] = None,
 ) -> tuple[list[dict], Optional[str]]:
     """Write a safe JSON packet and bounded DOM snapshot for one failed Case."""
     artifact_dir = Path(artifact_dir)
     page_info, _ = _page_snapshot(page)
     diag = diagnostics.snapshot() if diagnostics is not None and hasattr(diagnostics, "snapshot") else {}
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "case_id": case_id,
         "viewport": viewport,
         "captured_at": iso_now(),
@@ -78,7 +96,16 @@ def capture_failure_packet(
             "type": type(error).__name__,
             "message": sanitize_message(str(error)),
             "classification": classification or type(error).__name__,
+            "layer": failure_layer,
         },
+        "criticality": criticality,
+        "attempts": attempts,
+        "recovered": recovered,
+        "recovery_reason": sanitize_message(recovery_reason) if recovery_reason else None,
+        "first_failure": (
+            _safe_record(first_failure) if isinstance(first_failure, dict) else None
+        ),
+        "steps": [_safe_record(step) for step in list(steps or [])[:30]],
         "page": page_info,
         "http": diag.get("last_document"),
         "console": diag.get("console", []),

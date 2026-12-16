@@ -6,6 +6,7 @@ import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from pages.cart_drawer import CartDrawer, is_cart_mutation_response
+from utils.actionability import ElementObscuredError
 
 
 class _Button:
@@ -78,28 +79,32 @@ def test_pointer_click_is_used_when_actionability_passes(monkeypatch):
     assert [call.get("trial", False) for call in button.click_calls] == [True, False]
 
 
-def test_trial_interception_recovers_with_dom_click(monkeypatch):
+def test_trial_interception_fails_after_one_pointer_recovery(monkeypatch):
     drawer, events = _drawer(monkeypatch)
     button = _Button(trial_error=_intercepted())
     diagnostic = {}
 
-    drawer._click_quantity_button(button, diagnostic)
+    with pytest.raises(ElementObscuredError):
+        drawer._click_quantity_button(button, diagnostic)
 
-    assert diagnostic["quantity_click_method"] == "DOM_CLICK"
+    assert diagnostic["quantity_click_method"] == "POINTER"
+    assert diagnostic["quantity_click_attempts"] == 2
     assert events == ["ready"]
-    assert button.dom_clicks == 1
+    assert button.dom_clicks == 0
 
 
-def test_real_click_interception_recovers_with_dom_click(monkeypatch):
+def test_real_click_interception_fails_after_one_pointer_recovery(monkeypatch):
     drawer, events = _drawer(monkeypatch)
     button = _Button(click_error=_intercepted())
     diagnostic = {}
 
-    drawer._click_quantity_button(button, diagnostic)
+    with pytest.raises(ElementObscuredError):
+        drawer._click_quantity_button(button, diagnostic)
 
-    assert diagnostic["quantity_click_method"] == "DOM_CLICK"
+    assert diagnostic["quantity_click_method"] == "POINTER"
+    assert diagnostic["quantity_click_attempts"] == 2
     assert events == ["ready"]
-    assert button.dom_clicks == 1
+    assert button.dom_clicks == 0
 
 
 def test_non_interception_timeout_still_fails(monkeypatch):

@@ -20,6 +20,7 @@ from pages.cart_drawer import CartDrawer
 from pages.collection_page import CollectionPage
 from pages.product_page import ProductPage, PurchaseAreaReadinessError
 from utils.browser import PAGE_NAV_TIMEOUT_MS
+from utils.case_trace import mark_recovered, step
 from utils.cart_cleanup import (CartStateUnavailable, cleanup_cart_session, read_cart, storefront_origin)
 from utils.config import resolve_url
 from utils.errors import sanitize_message
@@ -360,22 +361,25 @@ class ShoppingFlow:
 
     def validate_purchase_area(self, *, phase="legacy", timeout_ms=None) -> dict:
         """Delegate page semantics; preserve this flow's failure category/state."""
-        try:
-            info = self.state["prod"].validate_purchase_area(timeout_ms, phase=phase)
-        except PurchaseAreaReadinessError as exc:
-            raise FlowError("PURCHASE_AREA_FAILURE", str(exc)) from exc
+        with step("pdp.validate_purchase_area", phase=phase):
+            try:
+                info = self.state["prod"].validate_purchase_area(timeout_ms, phase=phase)
+            except PurchaseAreaReadinessError as exc:
+                raise FlowError("PURCHASE_AREA_FAILURE", str(exc)) from exc
         self.state["purchase_area"] = info
         return info
 
     def select_color(self) -> str:
         """选择第一个可用颜色并返回其值。"""
-        color = self.state["prod"].select_color()
+        with step("pdp.select_color"):
+            color = self.state["prod"].select_color()
         self.state["color"] = color
         return color
 
     def select_size(self) -> str:
         """选择第一个可用普通尺码并返回其值。"""
-        size = self.state["prod"].select_size()
+        with step("pdp.select_size"):
+            size = self.state["prod"].select_size()
         self.state["size"] = size
         return size
 
@@ -393,29 +397,30 @@ class ShoppingFlow:
 
     def add_to_cart(self) -> None:
         """真实 UI 加购，等待实际的购物车变更响应。"""
-        prod = self.state["prod"]
-        try:
-            prod.wait_purchase_ready(
-                phase="post_selection", expected_color=self.state.get("color"),
-                expected_size=self.state.get("size"),
-            )
-        except Exception as exc:
-            raise FlowError("ADD_TO_CART_FAILURE", f"POST_SELECTION_NOT_READY {exc}") from exc
-        try:
-            with self.page.expect_response(
-                lambda r: "/cart/add" in r.url and r.request.method == "POST",
-                timeout=15_000,
-            ) as add_resp_info:
-                prod.add_to_cart()
-            add_resp = add_resp_info.value
-            if add_resp.status != 200:
-                raise FlowError(
-                    "ADD_TO_CART_FAILURE", f"/cart/add.js returned HTTP {add_resp.status}"
+        with step("pdp.add_to_cart"):
+            prod = self.state["prod"]
+            try:
+                prod.wait_purchase_ready(
+                    phase="post_selection", expected_color=self.state.get("color"),
+                    expected_size=self.state.get("size"),
                 )
-        except FlowError:
-            raise
-        except Exception as exc:
-            raise FlowError("ADD_TO_CART_FAILURE", f"{type(exc).__name__}: {exc}") from exc
+            except Exception as exc:
+                raise FlowError("ADD_TO_CART_FAILURE", f"POST_SELECTION_NOT_READY {exc}") from exc
+            try:
+                with self.page.expect_response(
+                    lambda r: "/cart/add" in r.url and r.request.method == "POST",
+                    timeout=15_000,
+                ) as add_resp_info:
+                    prod.add_to_cart()
+                add_resp = add_resp_info.value
+                if add_resp.status != 200:
+                    raise FlowError(
+                        "ADD_TO_CART_FAILURE", f"/cart/add.js returned HTTP {add_resp.status}"
+                    )
+            except FlowError:
+                raise
+            except Exception as exc:
+                raise FlowError("ADD_TO_CART_FAILURE", f"{type(exc).__name__}: {exc}") from exc
 
     def capture_cart_state(self) -> dict:
         """等待抽屉打开与商品行渲染，然后读取抽屉内商品信息。"""

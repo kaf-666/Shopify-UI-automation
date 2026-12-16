@@ -65,6 +65,12 @@ def build_summary(result, run_root, *, suite, context=None, environ=None):
             rows.append({"case_id": text(case["case_id"]), "name": text(case.get("name")),
                          "status": case["status"], "classification": text(case.get("failure_classification"))
                          if case.get("failure_classification") else "NONE",
+                         "criticality": text(case.get("criticality") or "P1"),
+                         "failure_layer": text(case.get("failure_layer") or "UNKNOWN"),
+                         "attempts": case.get("attempts", 1),
+                         "recovered": bool(case.get("recovered")),
+                         "recovery_reason": text(case.get("recovery_reason")) if case.get("recovery_reason") else None,
+                         "steps": list(case.get("steps") or []),
                          "dependency_chains": chain(case["case_id"]) if case.get("blocked_by") else [],
                          "diagnostic": text(case.get("detail")) if case.get("detail") else None,
                          "diagnostic_status": "AVAILABLE" if case.get("detail") else "NOT_RECORDED",
@@ -180,10 +186,22 @@ def render_html(model):
             if case["capture_error"]:
                 evidence += '<p>Capture error: ' + e(case["capture_error"]) + '</p>'
             chains = '<br>'.join(e(' → '.join(c)) for c in case["dependency_chains"]) or 'NONE'
+            layer_detail = f'{case["criticality"]} / {case["failure_layer"]}'
+            if case.get("attempts", 1) != 1:
+                layer_detail += f' / attempts={case["attempts"]}'
+            if case.get("recovered"):
+                layer_detail += ' / RECOVERED'
+                if case.get("recovery_reason"):
+                    layer_detail += f' ({case["recovery_reason"]})'
+            if case.get("steps"):
+                layer_detail += f' / steps={len(case["steps"])}'
+                failed = [s for s in case["steps"] if s.get("status") == "FAIL"]
+                if failed:
+                    layer_detail += f' / failed_step={failed[-1].get("name")}'
             rows.append([e(case["case_id"]) + '<br>' + e(case["name"]),
                          f'<span class="{e(case["status"])}">{e(case["status"])}</span>',
-                         e(case["classification"]), chains, diagnostics + evidence])
-        parts.append(table(["Case", "Status", "Classification", "Blocked dependency chain", "Diagnostics / evidence"], rows))
+                         e(case["classification"]), e(layer_detail), chains, diagnostics + evidence])
+        parts.append(table(["Case", "Status", "Classification", "Layer / criticality", "Blocked dependency chain", "Diagnostics / evidence"], rows))
     parts += ['<h2>Current run files</h2><ul>', *(f'<li>{link(p)}</li>' for p in model["files"]),
               f'<li>{link("summary.json")}</li></ul></main></body></html>']
     return "\n".join(parts)
