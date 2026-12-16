@@ -188,7 +188,9 @@ pages:
         option_model: color_size_plugin
         option_profile: plugin_color
       - slot: 3
-        url: /products/sheath-column-v-neck-beaded-embroidery-crinkle-chiffon-floor-length-prom-dresses-with-ruched-waist-side-sash-high-slit-shiq033
+        # SHIQ033 was removed (404); SHICZJL660 still exposes native Color and
+        # Size Shopify variants with the shared swatches__container radios.
+        url: /products/beaded-embroidery-sheath-column-corset-prom-dresses-with-high-slit-deep-v-neck-shiczjl660
         option_model: color_size_variant
         option_profile: native_color_size
     # Option profiles describe control implementations; option_model above
