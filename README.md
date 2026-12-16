@@ -188,6 +188,7 @@ artifacts/website-smoke-v1/<site>/<run_id>/
 artifacts/website-smoke-readonly-v1/<site>/<run_id>/
   results.json
   junit.xml
+  alert.txt
   summary.html / summary.json / summary.css
   <viewport>/<CASE_ID>-failure.png / .json / .html   # when captured
   <viewport>/<CASE_ID>-trace.zip                     # CI trace on failure
@@ -203,6 +204,13 @@ records: per-action screenshots and before/after DOM snapshots stay disabled to
 avoid slowing readiness probes, because the failure packet already captures a
 screenshot and bounded DOM snapshot. Set `SHOPIFY_TRACE_SCREENSHOTS=1` and/or
 `SHOPIFY_TRACE_SNAPSHOTS=1` locally when richer traces are needed.
+Failure packets also record step timelines, `failure_layer`, criticality,
+attempts and explicit recovery reasons. `alert.txt` is a sanitized digest for
+Jenkins failure/recovery notifications. `summary.html` renders layer/recovery
+fields and surfaces lifecycle/audit failures above the fold. Each Journey gets
+an isolated Page, and Direct samples start from verified empty-cart state.
+Only `ACCESS` / `TRANSPORT` / `ENVIRONMENT` case failures are retried once
+(never business failures), retaining `first_failure` for triage.
 
 Open `summary.html` next to the local result. It displays identity, validity,
 case counts, failures, BLOCKED dependency chains, diagnostics, evidence availability

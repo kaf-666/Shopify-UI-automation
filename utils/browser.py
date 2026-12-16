@@ -267,6 +267,15 @@ class BrowserRuntime:
                 except OSError:
                     pass
 
+    def new_business_page(self):
+        """Create an isolated Page in this Context for one Journey."""
+        page = self.context.new_page()
+        page.set_default_timeout(PAGE_NAV_TIMEOUT_MS)
+        install_blocking_overlay_handler(page, self.site_config)
+        if self.diagnostics is not None and hasattr(self.diagnostics, "_attach_page"):
+            self.diagnostics._attach_page(page)
+        return page
+
     def close(self) -> None:
         """统一销毁：context → browser → playwright 驱动。"""
         from utils.request_boundary import RequestBoundary

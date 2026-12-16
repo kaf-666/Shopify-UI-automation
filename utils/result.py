@@ -51,6 +51,13 @@ class CaseResult:
     blocked_by: List[str] = field(default_factory=list)
     evidence: List[dict] = field(default_factory=list)
     evidence_capture_error: Optional[str] = None
+    failure_layer: Optional[str] = None
+    criticality: str = "P1"
+    attempts: int = 1
+    recovered: bool = False
+    recovery_reason: Optional[str] = None
+    first_failure: Optional[dict] = None
+    steps: List[dict] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         # Case detail is printed by several legacy runners before serialization.
@@ -58,6 +65,8 @@ class CaseResult:
         self.detail = sanitize_message(self.detail)
         if self.evidence_capture_error:
             self.evidence_capture_error = sanitize_message(self.evidence_capture_error)
+        if self.recovery_reason:
+            self.recovery_reason = sanitize_message(self.recovery_reason)
 
     def to_dict(self) -> dict:
         return {
@@ -69,6 +78,17 @@ class CaseResult:
             "duration_ms": self.duration_ms,
             "detail": sanitize_message(self.detail),
             "failure_classification": self.failure_classification,
+            "failure_layer": self.failure_layer,
+            "criticality": self.criticality,
+            "attempts": self.attempts,
+            "recovered": self.recovered,
+            "recovery_reason": (
+                sanitize_message(self.recovery_reason) if self.recovery_reason else None
+            ),
+            "first_failure": (
+                _safe_mapping(self.first_failure) if isinstance(self.first_failure, dict) else None
+            ),
+            "steps": list(self.steps),
             "blocked_by": list(self.blocked_by),
             "evidence": list(self.evidence),
             "evidence_capture_error": (
@@ -93,9 +113,10 @@ class ViewportResult:
     cleanup: dict
     cases: List[CaseResult] = field(default_factory=list)
     mutation_summary: Optional[dict] = None
+    fatal_error: Optional[dict] = None
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "viewport": self.viewport,
             "browser": _safe_mapping(self.browser),
             "status": self.status,
@@ -112,6 +133,12 @@ class ViewportResult:
                 else None
             ),
         }
+        if self.fatal_error:
+            data["fatal_error"] = {
+                "classification": self.fatal_error.get("classification", "RUNTIME_ERROR"),
+                "message": sanitize_message(self.fatal_error.get("message", "")),
+            }
+        return data
 
 
 @dataclass

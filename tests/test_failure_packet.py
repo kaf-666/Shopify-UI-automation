@@ -41,6 +41,10 @@ def test_failure_packet_writes_structured_json_and_sanitized_dom(tmp_path, monke
         diagnostics=_Diag(),
         trace_path="mobile/WSMOKE-CHECKOUT-01-trace.zip",
         classification="CHECKOUT_SUBTOTAL_UNAVAILABLE",
+        failure_layer="APP",
+        criticality="P0",
+        attempts=1,
+        steps=[{"name": "case.WSMOKE-CHECKOUT-01", "status": "FAIL", "duration_ms": 12}],
     )
     assert error is None
     assert {item["type"] for item in evidence} == {
@@ -49,8 +53,12 @@ def test_failure_packet_writes_structured_json_and_sanitized_dom(tmp_path, monke
     packet_path = tmp_path / "mobile/WSMOKE-CHECKOUT-01-failure.json"
     packet = json.loads(packet_path.read_text(encoding="utf-8"))
     assert packet["case_id"] == "WSMOKE-CHECKOUT-01"
+    assert packet["schema_version"] == 2
     assert packet["http"]["status"] == 200
     assert packet["failure"]["classification"] == "CHECKOUT_SUBTOTAL_UNAVAILABLE"
+    assert packet["failure"]["layer"] == "APP"
+    assert packet["criticality"] == "P0"
+    assert packet["steps"][0]["name"] == "case.WSMOKE-CHECKOUT-01"
     assert packet["console"][0]["text"] == "synthetic console"
     assert packet["trace"] == "mobile/WSMOKE-CHECKOUT-01-trace.zip"
     assert "top-secret-signature" not in packet_path.read_text(encoding="utf-8")
@@ -60,6 +68,37 @@ def test_failure_packet_writes_structured_json_and_sanitized_dom(tmp_path, monke
     assert "checkout-secret-token" not in dom
     assert "private-token" not in dom
     assert "token=private" not in dom
+
+
+def test_failure_packet_sanitizes_retry_and_first_failure_fields(tmp_path, monkeypatch):
+    monkeypatch.setenv("MONDRESSY_US_SHOPIFY_SIGNATURE", "retry-secret-value")
+    _, error = capture_failure_packet(
+        _Page(),
+        tmp_path,
+        "mobile",
+        "WSMOKE-DIRECT-01",
+        error=RuntimeError("retry-secret-value final"),
+        attempts=2,
+        first_failure={
+            "attempt": 1,
+            "classification": "PAGE_LOAD_FAILURE",
+            "failure_layer": "ACCESS",
+            "detail": "retry-secret-value first",
+        },
+        steps=[
+            {"name": "case.WSMOKE-DIRECT-01", "status": "FAIL",
+             "error": "retry-secret-value"},
+        ] + [{"name": f"step.{i}", "status": "PASS"} for i in range(40)],
+    )
+    assert error is None
+    packet_path = tmp_path / "mobile/WSMOKE-DIRECT-01-failure.json"
+    packet = json.loads(packet_path.read_text(encoding="utf-8"))
+    assert packet["schema_version"] == 2
+    assert packet["attempts"] == 2
+    assert packet["first_failure"]["classification"] == "PAGE_LOAD_FAILURE"
+    assert packet["first_failure"]["attempt"] == 1
+    assert len(packet["steps"]) == 30
+    assert "retry-secret-value" not in packet_path.read_text(encoding="utf-8")
 
 
 def test_failure_packet_still_returns_evidence_when_dom_capture_fails(tmp_path):

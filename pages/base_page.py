@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from utils.browser import PAGE_NAV_TIMEOUT_MS, SITES_DIR, load_settings
+from utils.case_trace import step
 from utils.config import load_yaml_mapping, resolve_url, site_config_path
 from utils.errors import CliConfigError
 from utils.request_boundary import run_navigation
@@ -124,8 +125,10 @@ class BasePage:
         target = url if str(url).startswith(("http://", "https://")) else (
             self.base_url() + str(url)
         )
-        run_navigation(self.page, lambda: self.page.goto(
-            target, wait_until="domcontentloaded", timeout=PAGE_NAV_TIMEOUT_MS
-        ))
+        with step(f"{self.PAGE_NAME or 'page'}.navigate", target=target):
+            run_navigation(self.page, lambda: self.page.goto(
+                target, wait_until="domcontentloaded", timeout=PAGE_NAV_TIMEOUT_MS
+            ))
         if ready_selector:
-            self.wait_visible(ready_selector)
+            with step(f"{self.PAGE_NAME or 'page'}.ready", selector=ready_selector):
+                self.wait_visible(ready_selector)

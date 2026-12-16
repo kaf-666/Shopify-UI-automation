@@ -677,6 +677,26 @@ def validate_json(run_dir: Path, suite: str) -> bool:
                 if required:
                     ok_all = check(field in case, f"{case.get('case_id')} field: {field}") and ok_all
             ok_all = check(case.get("status") in VALID_CASE_STATUSES, f"{case.get('case_id')} status value") and ok_all
+            if "criticality" in case:
+                ok_all = check(case.get("criticality") in {"P0", "P1", "P2"},
+                               f"{case.get('case_id')} criticality") and ok_all
+            if "attempts" in case:
+                attempts_ok = type(case.get("attempts")) is int and 1 <= case.get("attempts") <= 2
+                ok_all = check(attempts_ok, f"{case.get('case_id')} attempts") and ok_all
+            if "recovered" in case:
+                ok_all = check(type(case.get("recovered")) is bool,
+                               f"{case.get('case_id')} recovered") and ok_all
+            if "failure_layer" in case and case.get("failure_layer") is not None:
+                ok_all = check(case.get("failure_layer") in {
+                    "ACCESS", "TRANSPORT", "ENVIRONMENT", "TEST", "DATA", "APP", "UNKNOWN"
+                }, f"{case.get('case_id')} failure_layer") and ok_all
+            if "steps" in case:
+                steps = case.get("steps")
+                ok_all = check(isinstance(steps, list) and len(steps) <= 30,
+                               f"{case.get('case_id')} steps bounded") and ok_all
+            if "first_failure" in case and case.get("first_failure") is not None:
+                ok_all = check(isinstance(case.get("first_failure"), dict),
+                               f"{case.get('case_id')} first_failure mapping") and ok_all
             ok_all = _validate_evidence(
                 run_dir,
                 case,

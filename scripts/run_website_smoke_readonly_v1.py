@@ -51,6 +51,7 @@ from utils.result import (
 from utils.site_config_validator import WEBSITE_SMOKE_READONLY_V1, validate_site_config
 from utils.run_context import load_context, claim_context
 from utils.safe_artifact_write import write_run_json, write_run_text
+from utils.alert import build_alert_text
 from utils.junit import build_junit_xml
 from utils.run_summary import write_summary
 from utils.suite_runner import guarded_main
@@ -196,6 +197,10 @@ def _write_run_result(
     try:
         write_run_json(result.to_dict(), artifact_dir, "results.json")
         try:
+            write_run_text(build_alert_text(result.to_dict()), artifact_dir, "alert.txt")
+        except ResultWriteError as exc:
+            print(f"ALERT_WRITE_FAILURE: {sanitize_message(exc)}")
+        try:
             write_run_text(
                 build_junit_xml(result.to_dict(), suite="website_smoke_readonly_v1"),
                 artifact_dir,
@@ -274,10 +279,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print(f"=== {site} Website Smoke Readonly V1 ===")
     print()
-    try:
-        for viewport in viewports:
-            viewport_started_at = iso_now()
-            viewport_started = time.perf_counter()
+    fatal_error = None
+    fatal_exit_code = 0
+    for viewport in viewports:
+        viewport_started_at = iso_now()
+        viewport_started = time.perf_counter()
+        try:
             results, runner, runtime_meta = run_viewport(
                 viewport,
                 artifact_dir,
@@ -330,8 +337,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 )
             )
             print_viewport(viewport, results, runner)
-    except Exception as exc:  # framework fatal: retain completed viewport data
-        if isinstance(exc, PartialReadonlyViewportFailure):
+        except PartialReadonlyViewportFailure as exc:
+            # Retain this viewport's executed cases and continue with the
+            # remaining viewport instead of dropping its observation.
             runner, runtime_meta = exc.runner, exc.metadata
             runtime_by_viewport[viewport] = runtime_meta
             results = list(runner.results.values())
@@ -340,6 +348,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                            "path": sanitize_pathname(str(item.get("path") or "")),
                            "case_id": item.get("case_id") if item.get("case_id") in READONLY_CASE_IDS else None}
                           for item in _guard_violations(runner)]
+            mutation_violation_total += len(violations)
+            classification, exit_code = _fatal_classification(exc.original)
+            failure = {
+                "classification": classification,
+                "message": sanitize_message(exc.original),
+            }
             viewport_results.append(PartialReadonlyViewportResult(
                 viewport=viewport, browser=runtime_meta, status="FAIL",
                 started_at=viewport_started_at, finished_at=iso_now(),
@@ -348,9 +362,24 @@ def main(argv: Optional[List[str]] = None) -> int:
                          "blocked": counts["BLOCKED"], "total": len(results)},
                 pre_clean={"status": "PASS", "detail": "readonly_not_required"},
                 cleanup={"status": "PASS", "detail": "readonly_not_required"},
-                cases=results, violations=violations))
-            exc = exc.original
-        classification, exit_code = _fatal_classification(exc)
+                cases=results, violations=violations, fatal_error=failure))
+            print_viewport(viewport, results, runner)
+            if fatal_error is None:
+                fatal_error, fatal_exit_code = failure, exit_code
+            else:
+                fatal_exit_code = max(fatal_exit_code, exit_code)
+        except Exception as exc:
+            classification, exit_code = _fatal_classification(exc)
+            if fatal_error is None:
+                fatal_error = {
+                    "classification": classification,
+                    "message": sanitize_message(exc),
+                }
+                fatal_exit_code = exit_code
+            else:
+                fatal_exit_code = max(fatal_exit_code, exit_code)
+
+    if fatal_error is not None:
         _write_run_result(
             artifact_dir,
             run_id,
@@ -361,10 +390,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             viewport_results,
             runtime={"viewports": runtime_by_viewport},
             execution_context=context["identity"] if context else None,
-            fatal_error={"classification": classification, "message": sanitize_message(exc)},
+            fatal_error=fatal_error,
         )
-        print(f"FATAL_ERROR [{classification}]: {sanitize_message(exc)}")
-        return exit_code
+        print(f"FATAL_ERROR [{fatal_error['classification']}]: "
+              f"{sanitize_message(fatal_error['message'])}")
+        return fatal_exit_code
 
     total_counts = {
         "pass": sum(viewport.summary["pass"] for viewport in viewport_results),

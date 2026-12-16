@@ -150,8 +150,8 @@ def publish() {
 }
 
 def notifyResult() {
-    // Same recipient as the Uptime Check shared library defaultAlertTo.
-    def alertTo = 'kongaofei@lingrongkeji.com'
+    // Same recipient default as the Uptime Check shared library; override via job env.
+    def alertTo = "${env.UI_AUTOMATION_ALERT_TO ?: 'kongaofei@lingrongkeji.com'}".trim()
     def current = "${currentBuild.currentResult ?: ''}"
     def previous = "${currentBuild.previousBuild?.result ?: ''}"
     def failed = current == 'FAILURE' && previous != 'FAILURE'
@@ -161,15 +161,41 @@ def notifyResult() {
     def job = env.JOB_BASE_NAME ?: env.JOB_NAME
     def state = failed ? '异常' : '恢复'
     def icon = failed ? '❌' : '✅'
+    def alertText = ''
+    try {
+        def resultPath = "${env.CI_RESULT_PATH ?: ''}"
+        if (resultPath.endsWith('results.json')) {
+            def alertPath = resultPath.substring(0, resultPath.length() - 'results.json'.length()) + 'alert.txt'
+            if (fileExists(alertPath)) {
+                alertText = readFile(alertPath)
+            }
+        }
+    } catch (Exception ignored) {
+        alertText = ''
+    }
+    def escapedAlert = alertText.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+    def alertBlock = escapedAlert ? "<pre>${escapedAlert}</pre>" : '<p>Alert digest unavailable; inspect the build artifacts.</p>'
+    def severity = ''
+    try {
+        def match = alertText =~ '(?m)^Severity:\\s*(P[012])\\s*$'
+        if (match.find()) { severity = match.group(1) }
+    } catch (Exception ignored) {
+        severity = ''
+    }
+    def severityTag = severity ? "[${severity}] " : ''
+    def severityText = severity ? " | 严重级别：${severity}" : ''
+    def summaryLink = "${env.BUILD_URL}artifact/artifacts/ci/${env.CI_RUN_ID}/publish/${env.CI_RUN_ID}/summary.html"
     try {
         emailext(
-            subject: "${icon} UI 自动化${state} - ${job}",
-            body: """<p><b>状态：</b>${state}</p>
+            subject: "${icon} ${severityTag}UI 自动化${state} - ${job}",
+            body: """<p><b>状态：</b>${state}${severityText}</p>
 <p><b>Job：</b>${env.JOB_NAME}</p>
 <p><b>Build：</b><a href="${env.BUILD_URL}">#${env.BUILD_NUMBER}</a></p>
 <p><b>站点 / 套件 / 视口：</b>${env.CI_SITE ?: '-'} / ${env.CI_SUITE ?: '-'} / ${env.CI_VIEWPORT ?: '-'}</p>
 <p><b>Commit：</b>${env.GIT_COMMIT_SHA ?: '-'}</p>
-<p><b>最后阶段：</b>${env.CI_LAST_STEP ?: '-'}</p>""",
+<p><b>最后阶段：</b>${env.CI_LAST_STEP ?: '-'}</p>
+<p><b>摘要：</b><a href="${summaryLink}">summary.html</a></p>
+${alertBlock}""",
             to: alertTo,
             mimeType: 'text/html; charset=UTF-8'
         )

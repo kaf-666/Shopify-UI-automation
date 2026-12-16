@@ -225,6 +225,9 @@ def test_cli_offline_viewport_contract(
 
     result_path = artifact_root / "mondressy" / "offline" / "results.json"
     assert (result_path.parent / "junit.xml").is_file()
+    assert (result_path.parent / "alert.txt").is_file()
+    alert_text = (result_path.parent / "alert.txt").read_text(encoding="utf-8")
+    assert "Result: PASS" in alert_text and "Severity: OK" in alert_text
     payload = json.loads(result_path.read_text(encoding="utf-8"))
     assert payload["overall_status"] == "PASS"
     assert payload["summary"]["total"] == expected_total

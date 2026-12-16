@@ -59,6 +59,15 @@ from pages.home_page import HomePage
 from pages.navigation import NavigationPage
 from pages.product_page import ProductPage, PurchaseAreaReadinessError
 from pages.search_page import SearchPage, SearchResultNavigationError
+from utils.actionability import ElementObscuredError
+from utils.case_policy import (
+    MAX_CASE_ATTEMPTS,
+    case_criticality,
+    failure_layer_for,
+    first_failure_record,
+    is_retryable_layer,
+)
+from utils.case_trace import case_trace, mark_recovered, step
 from utils.result import CaseResult, iso_now, write_results_json
 from utils.search_url_diagnostics import (
     find_search_home_url_diagnostic,
@@ -217,15 +226,13 @@ class WebsiteSmokeV1Runner:
         self.expected_case_ids = website_case_ids(self.sample_slots)
 
         self._cases: Dict[str, tuple] = {}
-        previous_direct_id = None
         for sample in self.full_samples:
             slot = sample["slot"]
             label = f"P{slot}"
             landing, variant, cart = website_direct_case_ids(slot)
-            dependencies = [] if previous_direct_id is None else [previous_direct_id]
             self._cases[landing] = (
                 f"Direct PDP Landing [{label}: {sample['option_model']}]",
-                dependencies, "direct",
+                [], "direct",
                 lambda s=slot: self._c_direct01(s),
             )
             self._cases[variant] = (
@@ -238,10 +245,9 @@ class WebsiteSmokeV1Runner:
                 [variant], "direct",
                 lambda s=slot: self._c_direct03(s),
             )
-            previous_direct_id = cart
 
         self._cases[WEBSITE_MULTI_CART_CASE_ID] = (
-            "Multi-Item Cart + Remove One", [previous_direct_id], "direct",
+            "Multi-Item Cart + Remove One", [], "direct",
             self._c_cart_multi,
         )
         self._cases.update({
@@ -276,6 +282,7 @@ class WebsiteSmokeV1Runner:
         case_id: str,
         error: BaseException | None = None,
         trace_rel: Optional[str] = None,
+        packet_context: Optional[dict] = None,
     ) -> tuple[List[dict], Optional[str]]:
         if self.artifact_dir is None:
             return [], None
@@ -284,6 +291,7 @@ class WebsiteSmokeV1Runner:
         if error is not None:
             try:
                 from utils.failure_packet import capture_failure_packet
+                context = packet_context or {}
                 packet, packet_error = capture_failure_packet(
                     self.page,
                     self.artifact_dir,
@@ -294,6 +302,13 @@ class WebsiteSmokeV1Runner:
                     trace_path=trace_rel,
                     classification=getattr(error, "category", None)
                     or type(error).__name__,
+                    failure_layer=context.get("failure_layer"),
+                    criticality=context.get("criticality"),
+                    attempts=int(context.get("attempts", 1)),
+                    recovered=bool(context.get("recovered", False)),
+                    recovery_reason=context.get("recovery_reason"),
+                    first_failure=context.get("first_failure"),
+                    steps=context.get("steps"),
                 )
                 evidence.extend(packet)
                 if packet_error:
@@ -448,54 +463,159 @@ class WebsiteSmokeV1Runner:
                     case_id, name, STATUS_BLOCKED, ts, ts, 0,
                     detail=f"prerequisite not PASS: {dep}",
                     failure_classification="BLOCKED_BY_DEPENDENCY",
+                    criticality=case_criticality(case_id),
                     blocked_by=[dep],
                 )
                 return
         started_ts = iso_now()
         started = time.perf_counter()
-        self._begin_trace(case_id)
-        try:
-            detail = fn()
-            self._end_trace(case_id, keep=False)
-            duration = int((time.perf_counter() - started) * 1000)
-            self.results[case_id] = CaseResult(
-                case_id, name, STATUS_PASS, started_ts, iso_now(), duration, detail=detail or ""
-            )
-        except FlowError as exc:
-            trace_rel = self._end_trace(case_id, keep=True)
-            # Cloudflare 判定仅针对当前 Case（页面当前处于挑战页时才归因访问层）
-            cf_now = self._cf_detected()
-            if cf_now:
-                self._mark_cf()
-            duration = int((time.perf_counter() - started) * 1000)
-            evidence, ev_error = self._capture_evidence(case_id, exc, trace_rel)
-            category = "PAGE_LOAD_FAILURE" if cf_now else exc.category
-            detail = (
-                f"AUTOMATION_ACCESS: Cloudflare Stability Failure | {exc}" if cf_now else str(exc)
-            )
-            self.results[case_id] = CaseResult(
-                case_id, name, STATUS_FAIL, started_ts, iso_now(), duration,
-                detail=detail, failure_classification=category,
-                evidence=evidence, evidence_capture_error=ev_error,
-            )
-        except Exception as exc:  # noqa: BLE001 — case isolation is the contract
-            trace_rel = self._end_trace(case_id, keep=True)
-            cf_now = self._cf_detected()
-            if cf_now:
-                self._mark_cf()
-            duration = int((time.perf_counter() - started) * 1000)
-            evidence, ev_error = self._capture_evidence(case_id, exc, trace_rel)
-            category = "PAGE_LOAD_FAILURE" if cf_now else type(exc).__name__
-            detail = (
-                f"AUTOMATION_ACCESS: Cloudflare Stability Failure | {type(exc).__name__}: {exc}"
-                if cf_now
-                else f"{type(exc).__name__}: {exc}"
-            )
-            self.results[case_id] = CaseResult(
-                case_id, name, STATUS_FAIL, started_ts, iso_now(), duration,
-                detail=detail, failure_classification=category,
-                evidence=evidence, evidence_capture_error=ev_error,
-            )
+        flow_state_before = (
+            dict(self.flow.state)
+            if isinstance(getattr(getattr(self, "flow", None), "state", None), dict)
+            else None
+        )
+        runner_state_before = (
+            dict(self.state) if isinstance(getattr(self, "state", None), dict) else None
+        )
+        attempts = 0
+        first_failure = None
+        while True:
+            attempts += 1
+            self._begin_trace(case_id)
+            trace = None
+            try:
+                with case_trace() as trace:
+                    with step(f"case.{case_id}"):
+                        detail = fn()
+            except FlowError as exc:
+                cf_now = self._cf_detected()
+                category = "PAGE_LOAD_FAILURE" if cf_now else exc.category
+                layer = failure_layer_for(
+                    category, cf_interruption=cf_now, exc_name=type(exc).__name__
+                )
+                if attempts < MAX_CASE_ATTEMPTS and is_retryable_layer(layer):
+                    first_failure = first_failure or {
+                        **first_failure_record(category, layer, str(exc)),
+                        "attempt": attempts,
+                    }
+                    self._end_trace(case_id, keep=False)
+                    if cf_now:
+                        self._mark_cf()
+                    if flow_state_before is not None:
+                        self.flow.state.clear()
+                        self.flow.state.update(flow_state_before)
+                    if runner_state_before is not None:
+                        self.state.clear()
+                        self.state.update(runner_state_before)
+                    continue
+                trace_rel = self._end_trace(case_id, keep=True)
+                # Cloudflare 判定仅针对当前 Case（页面当前处于挑战页时才归因访问层）
+                if cf_now:
+                    self._mark_cf()
+                duration = int((time.perf_counter() - started) * 1000)
+                recovery_reason = (
+                    "; ".join(trace.recovery_reasons) if trace and trace.recovery_reasons else None
+                )
+                packet_context = {
+                    "failure_layer": layer,
+                    "criticality": case_criticality(case_id),
+                    "attempts": attempts,
+                    "recovered": bool(trace and trace.recovered),
+                    "recovery_reason": recovery_reason,
+                    "first_failure": first_failure,
+                    "steps": trace.snapshot() if trace else [],
+                }
+                evidence, ev_error = self._capture_evidence(
+                    case_id, exc, trace_rel, packet_context
+                )
+                detail = (
+                    f"AUTOMATION_ACCESS: Cloudflare Stability Failure | {exc}" if cf_now else str(exc)
+                )
+                self.results[case_id] = CaseResult(
+                    case_id, name, STATUS_FAIL, started_ts, iso_now(), duration,
+                    detail=detail, failure_classification=category,
+                    failure_layer=layer, criticality=case_criticality(case_id),
+                    attempts=attempts, recovered=bool(trace and trace.recovered),
+                    recovery_reason=recovery_reason, first_failure=first_failure,
+                    steps=trace.snapshot() if trace else [],
+                    evidence=evidence, evidence_capture_error=ev_error,
+                )
+                return
+            except Exception as exc:  # noqa: BLE001 — case isolation is the contract
+                cf_now = self._cf_detected()
+                category = "PAGE_LOAD_FAILURE" if cf_now else type(exc).__name__
+                layer = failure_layer_for(
+                    category, cf_interruption=cf_now, exc_name=type(exc).__name__
+                )
+                if attempts < MAX_CASE_ATTEMPTS and is_retryable_layer(layer):
+                    first_failure = first_failure or {
+                        **first_failure_record(
+                            category, layer, f"{type(exc).__name__}: {exc}"
+                        ),
+                        "attempt": attempts,
+                    }
+                    self._end_trace(case_id, keep=False)
+                    if cf_now:
+                        self._mark_cf()
+                    if flow_state_before is not None:
+                        self.flow.state.clear()
+                        self.flow.state.update(flow_state_before)
+                    if runner_state_before is not None:
+                        self.state.clear()
+                        self.state.update(runner_state_before)
+                    continue
+                trace_rel = self._end_trace(case_id, keep=True)
+                if cf_now:
+                    self._mark_cf()
+                duration = int((time.perf_counter() - started) * 1000)
+                recovery_reason = (
+                    "; ".join(trace.recovery_reasons) if trace and trace.recovery_reasons else None
+                )
+                packet_context = {
+                    "failure_layer": layer,
+                    "criticality": case_criticality(case_id),
+                    "attempts": attempts,
+                    "recovered": bool(trace and trace.recovered),
+                    "recovery_reason": recovery_reason,
+                    "first_failure": first_failure,
+                    "steps": trace.snapshot() if trace else [],
+                }
+                evidence, ev_error = self._capture_evidence(
+                    case_id, exc, trace_rel, packet_context
+                )
+                detail = (
+                    f"AUTOMATION_ACCESS: Cloudflare Stability Failure | {type(exc).__name__}: {exc}"
+                    if cf_now
+                    else f"{type(exc).__name__}: {exc}"
+                )
+                self.results[case_id] = CaseResult(
+                    case_id, name, STATUS_FAIL, started_ts, iso_now(), duration,
+                    detail=detail, failure_classification=category,
+                    failure_layer=layer, criticality=case_criticality(case_id),
+                    attempts=attempts, recovered=bool(trace and trace.recovered),
+                    recovery_reason=recovery_reason, first_failure=first_failure,
+                    steps=trace.snapshot() if trace else [],
+                    evidence=evidence, evidence_capture_error=ev_error,
+                )
+                return
+            else:
+                self._end_trace(case_id, keep=False)
+                duration = int((time.perf_counter() - started) * 1000)
+                reasons = list(trace.recovery_reasons) if trace else []
+                if attempts > 1 and "INFRA_RETRY" not in reasons:
+                    reasons.append("INFRA_RETRY")
+                recovery_reason = "; ".join(reasons) if reasons else None
+                self.results[case_id] = CaseResult(
+                    case_id, name, STATUS_PASS, started_ts, iso_now(), duration,
+                    detail=detail or "",
+                    criticality=case_criticality(case_id),
+                    attempts=attempts,
+                    recovered=bool((trace and trace.recovered) or attempts > 1),
+                    recovery_reason=recovery_reason,
+                    first_failure=first_failure,
+                    steps=trace.snapshot() if trace else [],
+                )
+                return
 
     def _begin_trace(self, case_id: str) -> None:
         begin = getattr(self.runtime, "begin_case_trace", None)
@@ -517,9 +637,47 @@ class WebsiteSmokeV1Runner:
     def _journey_cases(self, journey: str) -> List[str]:
         return [cid for cid, (_, _n, j, _f) in self._cases.items() if j == journey]
 
+    def _close_journey_page(self, page) -> None:
+        if page is None or page is getattr(self.runtime, "page", None):
+            return
+        boundary = None
+        try:
+            from utils.request_boundary import ensure_request_boundary
+            if self._context is not None:
+                boundary = ensure_request_boundary(self._context)
+        except Exception:
+            boundary = None
+        if boundary is not None:
+            boundary.begin_page_disposal([page])
+        try:
+            try:
+                page.close()
+            except Exception:
+                pass
+        finally:
+            if boundary is not None:
+                boundary.end_page_disposal([page])
+
+    def _start_journey_page(self) -> None:
+        """Give each Journey an isolated Page in the shared Context."""
+        create = getattr(self.runtime, "new_business_page", None)
+        if not callable(create) or self._context is None:
+            return
+        old = self.page
+        try:
+            new_page = create()
+        except Exception:
+            return
+        if new_page is None or new_page is old:
+            return
+        self._close_journey_page(old)
+        self.page = new_page
+        self.flow = self._build_flow(new_page)
+
     def _run_journey(self, journey: str) -> None:
         """按注册表顺序执行某 Journey 的全部 Case（内部依赖链）。"""
         self._journey = journey
+        self._start_journey_page()
         for case_id in self._journey_cases(journey):
             name, deps, _j, fn = self._cases[case_id]
             self._run_case(case_id, name, deps, fn)
@@ -736,6 +894,8 @@ class WebsiteSmokeV1Runner:
                 0,
                 detail=self.pre_clean_error or "pre-clean failed",
                 failure_classification=classification,
+                failure_layer="ENVIRONMENT",
+                criticality=case_criticality(case_id),
                 blocked_by=[blocked_by],
             )
 
@@ -798,8 +958,32 @@ class WebsiteSmokeV1Runner:
             option_profile=profile,
         )
 
+    _DIRECT_TRANSIENT_FLOW_KEYS = (
+        "prod", "drawer", "pdp_title", "pdp_url", "pdp_path", "pdp_price",
+        "color", "size", "cart_title", "cart_color", "cart_size", "cart_qty",
+        "cart_identity", "product_match_basis", "_last_cart_read_diagnostic",
+    )
+
+    def _prepare_independent_direct_sample(self, slot: int) -> None:
+        """Make each Direct sample start from verified empty cart and fresh state."""
+        for key in self._DIRECT_TRANSIENT_FLOW_KEYS:
+            self.flow.state.pop(key, None)
+        # Synthetic single-page runners used by readiness tests intentionally
+        # have no browser runtime; production runs always bind a Context and
+        # must prove the cart is empty before each independent sample.
+        if getattr(self, "_context", None) is None:
+            return
+        try:
+            self.flow.cleanup_cart(journey="direct")
+        except FlowError as exc:
+            raise FlowError(
+                "CART_PRECONDITION_UNVERIFIED",
+                f"direct sample P{slot} cart precondition: {exc.category}",
+            ) from exc
+
     def _c_direct01(self, slot: int = 1) -> str:
         """Direct PDP Landing：固定商品样本直达 PDP，购买区完整初始化。"""
+        self._prepare_independent_direct_sample(slot)
         samples = getattr(self, "full_samples", None)
         sample = self._sample(slot) if samples else None
         prod = self._product_page(sample) if sample else ProductPage(
@@ -932,6 +1116,7 @@ class WebsiteSmokeV1Runner:
 
     def _c_cart_multi(self) -> str:
         """Add two distinct products, verify both lines, then remove one."""
+        self._prepare_independent_direct_sample(0)
         try:
             current = self.flow.cart_state_lines()
         except FlowError as exc:
@@ -1130,6 +1315,8 @@ class WebsiteSmokeV1Runner:
                 ) from exc
             raise FlowError("SEARCH_SUBMIT_FAILURE", f"{type(exc).__name__}: {exc}") from exc
         self.search_recovery_used = self.search_recovery_used or recovered
+        if self.search_recovery_used:
+            mark_recovered("SEARCH_SESSION_RECOVERY")
         search.wait_predictive_ready()
         predictive = search.predictive_product_count()
         count = search.result_count()
@@ -1374,6 +1561,8 @@ class WebsiteSmokeV1Runner:
             subtotal_after = self._assert_cart_subtotal(1, "CART_QUANTITY_DECREASE")
         except FlowError:
             raise
+        except ElementObscuredError as exc:
+            raise FlowError("ELEMENT_OBSCURED", str(exc)) from exc
         except IndexError as exc:
             raise FlowError("CART_ITEM_NOT_FOUND", str(exc)) from exc
         except RuntimeError as exc:

@@ -13,6 +13,8 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 from pages.base_page import BasePage
 from utils.browser import PAGE_NAV_TIMEOUT_MS
+from utils.case_trace import step
+from utils.errors import sanitize_message
 
 
 COLLECTION_PRODUCTS_TIMEOUT_MS = 15_000
@@ -307,7 +309,8 @@ class CollectionPage(BasePage):
 
     def open_product(self, index: int = 0) -> str:
         """打开第 index 张商品卡并返回最终 URL。"""
-        self.wait_for_products_ready(index)
+        with step("collection.wait_products_ready", index=index):
+            self.wait_for_products_ready(index)
         cards = self.visible_product_cards()
         total = cards.count()
         if index < 0 or index >= total:
@@ -332,7 +335,8 @@ class CollectionPage(BasePage):
         deadline = time.monotonic() + PAGE_NAV_TIMEOUT_MS / 1000
         try:
             from utils.request_boundary import run_navigation
-            run_navigation(source_page, lambda: link.click(timeout=PAGE_NAV_TIMEOUT_MS))
+            with step("collection.open_product_click", index=index):
+                run_navigation(source_page, lambda: link.click(timeout=PAGE_NAV_TIMEOUT_MS))
             while time.monotonic() < deadline:
                 actual = created_pages[-1] if created_pages else source_page
                 actual_url = actual.url
@@ -422,6 +426,7 @@ class CollectionPage(BasePage):
             # writes, so keep them non-gating for the candidate exploration.
             boundary.begin_navigation_reads([collection_page])
         last_card = ""
+        rejected_cards = []
         try:
             for index in range(candidates):
                 self.open_product(index)
@@ -430,8 +435,15 @@ class CollectionPage(BasePage):
                 try:
                     if bool(suitable(actual_page)):
                         return index, actual_page
-                except Exception:
-                    pass
+                except Exception as exc:
+                    # A predicate/code error is not evidence that the product
+                    # is unsuitable. Surface it with the card index instead of
+                    # silently skipping the candidate.
+                    raise RuntimeError(
+                        f"candidate suitability evaluation failed at card {index}: "
+                        f"{type(exc).__name__}: {sanitize_message(exc)}"
+                    ) from exc
+                rejected_cards.append(f"{index}:{last_card[:80]}")
                 if index + 1 >= candidates:
                     break
                 if actual_page is not collection_page:
@@ -441,7 +453,8 @@ class CollectionPage(BasePage):
                     self._return_to_collection(self.page, collection_url)
             raise RuntimeError(
                 f"No suitable product among first {candidates} cards "
-                f"(collection={collection_url.split('?', 1)[0]}, last_card={last_card[:80]})"
+                f"(collection={collection_url.split('?', 1)[0]}, last_card={last_card[:80]}, "
+                f"rejected={','.join(rejected_cards)})"
             )
         finally:
             if boundary is not None:
