@@ -471,6 +471,71 @@ def test_search_session_recovers_when_reload_replaces_document(monkeypatch):
     assert "SEARCH_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
 
 
+def test_search_submit_recovers_when_reload_interrupts_input(monkeypatch):
+    import pages.search_page as search_module
+
+    class FakeInput:
+        def is_visible(self):
+            return True
+
+        def press(self, _key):
+            return None
+
+    class ReloadingSubmitSearch(SearchPage):
+        def __init__(self):
+            self.viewport = "mobile"
+            self.site_config = {
+                "base_url": "https://mondressy.com",
+                "pages": {"search": {"selectors": {}}},
+            }
+            self.page = SimpleNamespace(url="https://mondressy.com/")
+            self.identity = 1.0
+            self.fill_calls = 0
+            self.reopen_calls = 0
+            self.filled_query = None
+
+        def document_identity(self):
+            return self.identity
+
+        def fill_query(self, query):
+            self.fill_calls += 1
+            if self.fill_calls == 1:
+                self.identity = 2.0
+                raise TimeoutError("input detached after localization reload")
+            self.filled_query = query
+
+        def _reopen_session(self, **_kwargs):
+            self.reopen_calls += 1
+
+        def _wait_submit_ready(self):
+            return None
+
+        def input(self):
+            return FakeInput()
+
+        def _watch_navigation(self):
+            return True
+
+        def wait_results(self):
+            return None
+
+    monkeypatch.setattr(
+        search_module,
+        "run_navigation",
+        lambda _page, action, **_kwargs: action(),
+    )
+    search = ReloadingSubmitSearch()
+    with case_trace() as trace:
+        recovered = search.submit_query(
+            "dress", case_id="WSMOKE-SEARCH-02", browser="webkit"
+        )
+    assert recovered is True
+    assert search.reopen_calls == 1
+    assert search.fill_calls == 2
+    assert search.filled_query == "dress"
+    assert "SEARCH_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
+
+
 def test_navigation_menu_recovers_once_after_document_reload():
     class ReloadingNavigation(NavigationPage):
         def __init__(self):
