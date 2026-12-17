@@ -168,10 +168,13 @@ failures never fall back. Readonly keeps the original single
 `pages.product.direct_urls` sample and is intentionally not expanded.
 
 Full purchase selections use `select_purchasable_variant()` for Direct, Search
-and Browse paths: it enumerates available colors and normal sizes, probes
-post-selection readiness with a bounded per-combination window, returns the
-first purchasable pair, and reports `NO_PURCHASABLE_VARIANT` (DATA layer) when
-all combinations fail. It never clicks Add To Cart.
+and Browse paths: it discovers available colors lazily, reads size options in
+one DOM task (with Playwright's native disabled check authoritative), probes
+post-selection readiness with a bounded 5-second per-combination window,
+returns the first purchasable pair, and reports `NO_PURCHASABLE_VARIANT`
+(DATA layer) when all combinations fail. The shared default selection budget
+is 45 seconds (override with `pages.product.variant_selection_timeout_ms`,
+100-120000 ms). It never clicks Add To Cart.
 
 Full checks the displayed PDP price against the backend cart pre-discount unit
 price, then checks the discounted cart unit/subtotal against checkout, and adds

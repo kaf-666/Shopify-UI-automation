@@ -1470,10 +1470,26 @@ class ProductPage(BasePage):
 
     def _find_option(self, options, value: str, missing_msg: str):
         """按值查找可用选项，找不到抛出明确异常。"""
-        for v, radio in self.available_options(
-            options, self._color_option_control_config()
-        ):
-            if v == value:
+        config = self._color_option_control_config()
+        try:
+            total = int(options.count())
+        except Exception:
+            total = 0
+        for index in range(total):
+            radio = options.nth(index)
+            try:
+                option_value = self._radio_value(radio)
+            except Exception:
+                continue
+            if option_value != value:
+                continue
+            try:
+                control = self._color_option_control_if_available(
+                    radio, config, timeout_ms=None
+                )
+            except Exception:
+                control = None
+            if control is not None:
                 return radio
         raise LookupError(missing_msg)
 
@@ -1581,8 +1597,8 @@ class ProductPage(BasePage):
             return None
 
     # ------------------------------------------------------- variant selection
-    VARIANT_SELECTION_TIMEOUT_MS = 15_000
-    VARIANT_COMBINATION_PROBE_MS = 700
+    VARIANT_SELECTION_TIMEOUT_MS = 45_000
+    VARIANT_COMBINATION_PROBE_MS = 5_000
     VARIANT_SIZE_GROUP_WAIT_MS = 5_000
     MAX_VARIANT_ATTEMPTS = 64
     MAX_VARIANT_COLORS = 24
@@ -1726,31 +1742,111 @@ class ProductPage(BasePage):
             values = [selected_value] + [value for value in values if value != selected_value]
         return values
 
-    def _available_color_values(self) -> list[str]:
-        if self._color_control_strategy() == "grouped_picker":
-            return self._grouped_available_colors()
-        values: list[str] = []
-        selected = ""
+    def _color_option_snapshot(self) -> Optional[list[tuple[str, bool]]]:
+        """Read color values/checked state for every radio in one DOM task."""
         try:
-            available = self.available_options(
-                self.color_options(), self._color_option_control_config()
+            raw = self.color_options().evaluate_all(r"""els => els.map(el => {
+                const attribute = el.getAttribute('value');
+                let value = attribute && attribute.trim() ? attribute.trim() : '';
+                if (!value) {
+                    const label = el.closest('label');
+                    if (label && label.textContent) value = label.textContent.trim();
+                    else if (el.parentElement) value = el.parentElement.textContent.trim();
+                }
+                return {value: value, checked: !!el.checked};
+            })""")
+        except Exception:
+            return None
+        if not isinstance(raw, list):
+            return None
+        entries: list[tuple[str, bool]] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                return None
+            entries.append(
+                (str(item.get("value") or "").strip(), bool(item.get("checked")))
             )
-        except (PlaywrightTimeoutError, RuntimeError, LookupError):
-            available = []
-        for value, radio in available:
-            normalized = str(value or "").strip()
-            if not normalized or normalized in values:
-                continue
-            values.append(normalized)
-            if not selected:
+        return entries
+
+    def _iter_available_color_values(self, limit: Optional[int] = None):
+        """Yield available colors lazily so the first candidate needs one probe."""
+        if limit is not None and limit <= 0:
+            return
+        if self._color_control_strategy() == "grouped_picker":
+            values = self._grouped_available_colors()
+            if limit is not None:
+                values = values[:limit]
+            for value in values:
+                yield value
+            return
+        yielded: list[str] = []
+        config = self._color_option_control_config()
+        while limit is None or len(yielded) < limit:
+            snapshot = self._color_option_snapshot()
+            if snapshot is None:
                 try:
-                    if radio.is_checked():
-                        selected = normalized
+                    available = self.available_options(
+                        self.color_options(), config
+                    )
+                except (PlaywrightTimeoutError, RuntimeError, LookupError):
+                    available = []
+                selected_values: list[str] = []
+                other_values: list[str] = []
+                for value, radio in available:
+                    normalized = str(value or "").strip()
+                    if not normalized:
+                        continue
+                    try:
+                        checked = bool(radio.is_checked())
+                    except Exception:
+                        checked = False
+                    bucket = selected_values if checked else other_values
+                    if normalized not in bucket:
+                        bucket.append(normalized)
+                for value in selected_values + [
+                    item for item in other_values if item not in selected_values
+                ]:
+                    if value in yielded:
+                        continue
+                    if limit is not None and len(yielded) >= limit:
+                        return
+                    yielded.append(value)
+                    yield value
+                return
+            if not snapshot:
+                return
+            checked_index = next(
+                (i for i, (_, checked) in enumerate(snapshot) if checked), None
+            )
+            order = range(len(snapshot))
+            if checked_index is not None:
+                order = [checked_index] + [
+                    i for i in range(len(snapshot)) if i != checked_index
+                ]
+            options = self.color_options()
+            found: Optional[str] = None
+            for index in order:
+                value = snapshot[index][0]
+                if not value or value in yielded:
+                    continue
+                try:
+                    radio = options.nth(index)
+                    control = self._color_option_control_if_available(
+                        radio, config, timeout_ms=None
+                    )
                 except Exception:
-                    pass
-        if selected:
-            values = [selected] + [value for value in values if value != selected]
-        return values
+                    control = None
+                if control is None:
+                    continue
+                found = value
+                break
+            if found is None:
+                return
+            yielded.append(found)
+            yield found
+
+    def _available_color_values(self) -> list[str]:
+        return list(self._iter_available_color_values())
 
     def _available_size_values(self, deadline: float) -> list[str]:
         resolver = self._size_resolver()
@@ -1812,7 +1908,7 @@ class ProductPage(BasePage):
         except Exception:
             configured = None
         if timeout_ms is None:
-            if type(configured) is int and 1000 <= configured <= 30000:
+            if type(configured) is int and 100 <= configured <= 120000:
                 budget_ms = configured
             else:
                 budget_ms = self.VARIANT_SELECTION_TIMEOUT_MS
@@ -1830,7 +1926,7 @@ class ProductPage(BasePage):
         }
         self.last_variant_selection_report = report
 
-        colors = self._available_color_values()[: self.MAX_VARIANT_COLORS]
+        colors = self._iter_available_color_values(self.MAX_VARIANT_COLORS)
         attempts = 0
         for color_index, color in enumerate(colors):
             if time.monotonic() >= deadline or attempts >= self.MAX_VARIANT_ATTEMPTS:

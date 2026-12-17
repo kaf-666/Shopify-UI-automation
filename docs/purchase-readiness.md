@@ -51,8 +51,15 @@ by raising an exception. No title/price text is added to readiness diagnostics.
 Readonly waits for the selected state to settle rather than rejecting an early
 checked-state sample. Its separate ATC case revalidates the stored requested
 variant through the same post-selection contract. It never clicks ATC.
-Full still performs a fresh post-selection check immediately before its real
-cart action, even when an earlier PDP case already verified the variant.
+Size option selection uses one read-only DOM task for option metadata and
+keeps Playwright's native disabled check authoritative, so large color/size
+inventories do not pay hundreds of per-attribute protocol round-trips per
+business step. `select_purchasable_variant()` uses a default 45-second
+selection budget and gives each candidate combination a 5-second
+post-selection readiness probe, sized so cold mobile WebKit convergence is not
+mistaken for an unpurchasable variant. Full still performs a fresh
+post-selection check immediately before its real cart action, even when an
+earlier PDP case already verified the variant.
 Mutation auditing, variant identity verification and cleanup are unchanged.
 
 Mondressy's `product.variant_sync` profile also checks the theme's master
