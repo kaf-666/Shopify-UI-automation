@@ -166,6 +166,7 @@ class SearchPage(BasePage):
                 if (identity_before is not None and identity_after is not None
                         and identity_after != identity_before):
                     recovered = True
+                    self.wait_for_document_ready()
                     with step("search.reopen_session", attempt=1):
                         self._reopen_session(case_id=case_id, browser=browser)
                     self.fill_query(query)
@@ -312,6 +313,7 @@ class SearchPage(BasePage):
                         and identity_after is not None
                         and identity_after != identity_before):
                     identity_before = identity_after
+                    self.wait_for_document_ready()
                     continue
                 raise
             if open_after:
@@ -323,6 +325,7 @@ class SearchPage(BasePage):
                     and identity_after is not None
                     and identity_after != identity_before):
                 identity_before = identity_after
+                self.wait_for_document_ready()
                 continue
             return
 
@@ -635,6 +638,7 @@ class SearchPage(BasePage):
                         and identity_after is not None
                         and identity_after != identity_before):
                     identity_before = identity_after
+                    self.wait_for_document_ready()
                     with step("search.reopen_session", attempt=1):
                         self._reopen_session()
                     mark_recovered("SEARCH_PAGE_RELOAD_RECOVERY")
