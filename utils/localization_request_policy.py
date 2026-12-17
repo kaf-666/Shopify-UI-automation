@@ -21,6 +21,43 @@ _CONTENT_TYPE = re.compile(
     r'multipart/form-data;[ \t]*boundary=(?:[A-Za-z0-9_-]{1,70}|"[A-Za-z0-9_-]{1,70}")',
     re.IGNORECASE,
 )
+
+# The Webrex currency-converter app calls u() during initial page setup when
+# its detected country/market differs from the selected storefront market.
+# u() posts FormData to /localization?isCallFromWB=true and unconditionally
+# assigns window.location.href = xhr.responseURL in onreadystatechange, which
+# reloads the whole document (including when an aborted response yields "").
+# The storefront page is already rendered for the current localization; this
+# test-context guard suppresses only that exact app XHR before it is sent.
+WEBREX_LOCALIZATION_RELOAD_GUARD = r"""
+(() => {
+  if (window.__smokeWebrexLocalizationGuardInstalled) { return; }
+  window.__smokeWebrexLocalizationGuardInstalled = true;
+  const open = XMLHttpRequest.prototype.open;
+  const send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function(method, url) {
+    let suppress = false;
+    try {
+      const target = new URL(String(url), window.location.href);
+      suppress = (
+        String(method || '').toUpperCase() === 'POST' &&
+        target.origin === window.location.origin &&
+        target.pathname === '/localization' &&
+        target.search === '?isCallFromWB=true' &&
+        !target.hash
+      );
+    } catch (_) {
+      suppress = false;
+    }
+    this.__smokeWebrexLocalizationReload = suppress;
+    return open.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.send = function() {
+    if (this.__smokeWebrexLocalizationReload) { return; }
+    return send.apply(this, arguments);
+  };
+})();
+"""
 _REQUIRED_FIELDS = frozenset({"form_type", "_method", "return_to", "country_code", "utf8"})
 _FORM_DISPOSITION = re.compile(r'form-data;[ \t]*name="([a-z0-9_]+)"')
 _STOREFRONT_PATH = re.compile(

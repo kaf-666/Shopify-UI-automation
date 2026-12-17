@@ -634,6 +634,11 @@ class WebsiteSmokeReadonlyV1Runner:
         """Search Returns Products：提交正向查询并确认结果。"""
         search = self.state["search"]
         try:
+            if not search.is_open() or not search.input().is_visible():
+                search.open_from_home(
+                    case_id="RSMOKE-SEARCH-02", browser=self.runtime.engine
+                )
+                mark_recovered("SEARCH_SESSION_RECOVERY")
             recovered = search.submit_query(
                 self.positive_query,
                 case_id="RSMOKE-SEARCH-02",

@@ -35,6 +35,12 @@ A verified same-origin locale form POST keeps its actual cookie updates; its
 matching return-page GET is blocked as a network failure and recorded
 as `LOCALIZATION_RETURN_READ_SUPPRESSED`, a non-gating side effect. Unknown forms,
 different return targets, and account/payment/cart-writing redirects still fail.
+Mondressy additionally enables the config-gated browser guard
+`browser_guards.webrex_localization_reload`: the Webrex currency-converter app
+otherwise auto-posts `/localization?isCallFromWB=true` on each fresh document
+when its detected IP market differs and unconditionally reloads via
+`location.href = xhr.responseURL`; the guard suppresses only that exact
+test-context XHR so the already-localized page is not replaced mid-case.
 An unsigned Google measurement POST-to-GET return in a child frame is also
 aborted and separately audited as `GOOGLE_CONVERSION_RETURN_READ_SUPPRESSED`.
 This exact HTTPS provider/endpoint rule sends no follow-up request; unknown

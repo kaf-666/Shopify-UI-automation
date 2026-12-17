@@ -25,6 +25,7 @@ from playwright.sync_api import Browser, BrowserContext, Page, Playwright, sync_
 
 from utils.config import load_yaml_mapping, resolve_config_value, resolve_url, site_config_path
 from utils.errors import CliConfigError
+from utils.localization_request_policy import WEBREX_LOCALIZATION_RELOAD_GUARD
 from utils.site_access import SiteAccessPolicy, create_site_access_policy
 from utils.site_config_validator import validate_site_config
 
@@ -348,6 +349,18 @@ def install_blocking_overlay_handler(page: Page, site_config: Optional[dict]) ->
     page.add_locator_handler(dismiss, _dismiss)
 
 
+def install_browser_guards(context, site_config: Optional[dict]) -> None:
+    """Install explicit, site-config-gated browser init guards."""
+    guards = (site_config or {}).get("browser_guards") or {}
+    if not isinstance(guards, dict):
+        return
+    add_init_script = getattr(context, "add_init_script", None)
+    if not callable(add_init_script):
+        return
+    if guards.get("webrex_localization_reload") is True:
+        add_init_script(WEBREX_LOCALIZATION_RELOAD_GUARD)
+
+
 def create_browser(
     viewport: str,
     settings: Optional[dict] = None,
@@ -437,6 +450,8 @@ def create_browser(
             device = device_name
 
         access_policy.attach(context)  # 路由级 Signed Request 注入
+
+        install_browser_guards(context, site_config)
 
         from utils.page_diagnostics import PageDiagnostics
         diagnostics = PageDiagnostics()

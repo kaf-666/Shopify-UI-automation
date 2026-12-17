@@ -23,6 +23,13 @@ capabilities:
     size: true
     custom_size: true
 
+# Webrex currency-converter auto-posts /localization?isCallFromWB=true from
+# each fresh document when CI egress detects a different market and reloads
+# via window.location.href=xhr.responseURL. The rendered page is already in the
+# storefront localization; suppress that exact app XHR in test contexts.
+browser_guards:
+  webrex_localization_reload: true
+
 access:
   mode: signed_request
   source: env
