@@ -676,6 +676,46 @@ def test_base_page_wait_for_document_ready_is_bounded():
     assert base.page.calls == [("load", 30_000)]
 
 
+def test_readonly_search_submit_reopens_closed_overlay_before_input():
+    runner = object.__new__(WebsiteSmokeReadonlyV1Runner)
+    runner.viewport = "desktop"
+    runner.runtime = SimpleNamespace(engine="chromium")
+    runner.positive_query = "dress"
+    opened = []
+
+    class ClosedSearch:
+        def is_open(self):
+            return False
+
+        def input(self):
+            return SimpleNamespace(is_visible=lambda: False)
+
+        def open_from_home(self, **kwargs):
+            opened.append(kwargs)
+
+        def submit_query(self, *_args, **_kwargs):
+            return False
+
+        def wait_predictive_ready(self):
+            return None
+
+        def predictive_product_count(self):
+            return 0
+
+        def result_count(self):
+            return 3
+
+        def current_query(self):
+            return "dress"
+
+    runner.state = {"search": ClosedSearch()}
+    with case_trace() as trace:
+        detail = runner._c_search02()
+    assert opened == [{"case_id": "RSMOKE-SEARCH-02", "browser": "chromium"}]
+    assert "result_count=3" in detail
+    assert "SEARCH_SESSION_RECOVERY" in trace.recovery_reasons
+
+
 def test_step_timeline_is_bounded_and_records_failed_step(monkeypatch):
     monkeypatch.setenv("MONDRESSY_US_SHOPIFY_SIGNATURE", "step-secret-value")
     with case_trace() as trace:

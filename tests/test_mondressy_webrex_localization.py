@@ -271,6 +271,102 @@ def test_new_fixed_reason_does_not_allow_arbitrary_schema_reason_values():
     assert not _validate_mutation_summary(summary)
 
 
+def test_reload_guard_is_config_gated_and_suppresses_only_exact_webrex_xhr():
+    from utils.browser import install_browser_guards
+
+    calls = []
+
+    class Context:
+        def add_init_script(self, script):
+            calls.append(script)
+
+    install_browser_guards(Context(), {})
+    install_browser_guards(Context(), {"browser_guards": {"webrex_localization_reload": False}})
+    install_browser_guards(Context(), {"browser_guards": {"other_guard": True}})
+    assert calls == []
+
+    install_browser_guards(Context(), {"browser_guards": {"webrex_localization_reload": True}})
+    assert len(calls) == 1
+    assert "isCallFromWB=true" in calls[0]
+    from utils.site_config_validator import validate_site_config
+    assert validate_site_config("mondressy")["browser_guards"] == {
+        "webrex_localization_reload": True,
+    }
+
+
+def test_site_config_rejects_unknown_or_non_boolean_browser_guards():
+    from utils.site_config_validator import SiteConfigValidationError, validate_site_config_mapping
+    from utils.site_config_validator import validate_site_config
+
+    config = validate_site_config("mondressy")
+    bad_mapping = dict(config)
+    bad_mapping["browser_guards"] = {"unknown_guard": True}
+    with pytest.raises(SiteConfigValidationError, match="browser_guards.unknown_guard is unsupported"):
+        validate_site_config_mapping(bad_mapping, site_name="mondressy")
+    bad_value = dict(config)
+    bad_value["browser_guards"] = {"webrex_localization_reload": "yes"}
+    with pytest.raises(SiteConfigValidationError, match="webrex_localization_reload must be boolean"):
+        validate_site_config_mapping(bad_value, site_name="mondressy")
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_reload_guard_prevents_webrex_xhr_reload_in_browser(engine):
+    from playwright.sync_api import sync_playwright
+    from utils.browser import install_browser_guards
+
+    html = """<html><body><script>
+      window.localizationPosts = 0;
+      window.otherPosts = 0;
+      function sendLocalization() {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/localization?isCallFromWB=true', true);
+        xhr.onreadystatechange = function() {
+          if (xhr.readyState === 4) { window.location.href = xhr.responseURL; }
+        };
+        xhr.send(new FormData());
+      }
+      function sendOther() {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/other', true);
+        xhr.onreadystatechange = function() {
+          if (xhr.readyState === 4) { window.otherPosts = xhr.status; }
+        };
+        xhr.send(new FormData());
+      }
+    </script></body></html>"""
+    with sync_playwright() as pw:
+        browser = getattr(pw, engine).launch(headless=True)
+        context = browser.new_context()
+        install_browser_guards(context, {"browser_guards": {"webrex_localization_reload": True}})
+        posts = []
+
+        def route_handler(route):
+            request = route.request
+            if request.method == "POST":
+                posts.append(route.request.url)
+            if request.method == "POST" and request.url.endswith("/localization?isCallFromWB=true"):
+                route.fulfill(status=302, headers={"location": ORIGIN + "/"},
+                              body="")
+                return
+            route.fulfill(status=200, content_type="text/html", body=html)
+
+        context.route("**/*", route_handler)
+        page = context.new_page()
+        navigations = []
+        page.on("framenavigated", lambda frame: navigations.append(frame.url))
+        page.goto(ORIGIN + "/")
+        initial_navigations = len(navigations)
+        page.evaluate("sendLocalization()")
+        page.wait_for_timeout(300)
+        assert posts == []
+        assert len(navigations) == initial_navigations
+        page.evaluate("sendOther()")
+        page.wait_for_timeout(300)
+        assert posts == [ORIGIN + "/other"]
+        assert page.evaluate("window.otherPosts") == 200
+        browser.close()
+
+
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_browser_formdata_uses_real_policy_without_network(engine):
     from playwright.sync_api import sync_playwright

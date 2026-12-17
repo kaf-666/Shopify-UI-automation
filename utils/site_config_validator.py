@@ -488,6 +488,19 @@ def _validate_full_requirements(config: Mapping[str, Any], groups: Mapping[str, 
     _require_selectors(checkout, "checkout", ("root", "contact", "delivery", "email"))
 
 
+def _validate_browser_guards(config: Mapping[str, Any]) -> None:
+    raw = config.get("browser_guards")
+    if raw is None:
+        return
+    guards = _as_mapping(raw, "browser_guards")
+    supported = {"webrex_localization_reload"}
+    for key, value in guards.items():
+        if key not in supported:
+            _fail("INVALID_SITE_CONFIG", f"browser_guards.{key} is unsupported")
+        if type(value) is not bool:
+            _fail("INVALID_SITE_CONFIG", f"browser_guards.{key} must be boolean")
+
+
 def validate_site_config_mapping(
     config: Mapping[str, Any],
     *,
@@ -507,6 +520,7 @@ def validate_site_config_mapping(
     _validate_schema_version(normalized)
     _validate_identity(normalized, requested_site=site_name, config_path=config_path)
     base_url = _validate_base_url(normalized)
+    _validate_browser_guards(normalized)
     _validate_access(normalized, base_url=base_url)
     groups = _capability_groups(normalized)
     _validate_all_selector_groups(normalized)
