@@ -8,7 +8,12 @@ import ssl
 import pytest
 from playwright.sync_api import sync_playwright
 
-from utils.request_boundary import ensure_request_boundary, RequestBoundaryError
+from utils.request_boundary import (
+    RequestBoundaryError,
+    TRANSPORT_EXPERIMENT_STATIC_CACHE_V1,
+    configure_transport_experiment,
+    ensure_request_boundary,
+)
 from utils.readonly_mutation_guard import ReadonlyMutationGuard, TransactionalMutationPolicy
 from utils.site_access import SignedRequestPolicy
 
@@ -534,6 +539,56 @@ def test_cloudflare_challenge_script_return_requires_exact_shape():
     assert not is_verified_cloudflare_challenge_script_return(
         request, 302, target.replace("/scripts/jsd/", "/scripts/other/")
     )
+
+
+def test_transport_static_cache_experiment_keeps_default_fetch_path_off(context, servers):
+    origin, seen = servers
+    transport = boundary(context, origin)
+    page = context.new_page()
+    transport.navigate(page, lambda: page.goto(origin + "/"))
+    page.evaluate("""() => new Promise(resolve => {
+      const img = document.createElement('img');
+      img.onload = resolve; img.onerror = resolve;
+      img.src = '/default-static-asset.png?private=SECRET';
+      document.body.appendChild(img);
+      setTimeout(resolve, 500);
+    })""")
+    rows = [row for row in seen if row[1] == "/default-static-asset.png"]
+    assert rows and rows[0][2] == "SYNTHETIC"
+    summary = transport.summary()
+    assert summary["transport_experiment"] is None
+    assert summary["signed_static_fetch_count"] >= 1
+    assert summary["signed_static_continue_count"] == 0
+    assert "SECRET" not in str(summary)
+    transport.assert_clean()
+
+
+def test_transport_static_cache_experiment_sends_signed_static_without_fetch(context, servers):
+    origin, seen = servers
+    transport = boundary(context, origin)
+    configure_transport_experiment(context, TRANSPORT_EXPERIMENT_STATIC_CACHE_V1)
+    page = context.new_page()
+    transport.navigate(page, lambda: page.goto(origin + "/"))
+    page.evaluate("""() => new Promise(resolve => {
+      const img = document.createElement('img');
+      img.onload = resolve; img.onerror = resolve;
+      img.src = '/experiment-static-asset.png?private=SECRET';
+      document.body.appendChild(img);
+      setTimeout(resolve, 500);
+    })""")
+    rows = [row for row in seen if row[1] == "/experiment-static-asset.png"]
+    assert rows and rows[0][2] == "SYNTHETIC"
+    summary = transport.summary()
+    assert summary["transport_experiment"] == TRANSPORT_EXPERIMENT_STATIC_CACHE_V1
+    assert summary["signed_static_continue_count"] >= 1
+    assert summary["signed_static_fetch_count"] == 0
+    assert "SECRET" not in str(summary)
+    transport.assert_clean()
+
+
+def test_transport_experiment_rejects_unknown_name(context, servers):
+    with pytest.raises(ValueError, match="unsupported transport experiment"):
+        configure_transport_experiment(context, "unknown-experiment")
 
 
 def test_subresource_redirect_fails_without_sending_next_hop(context, servers):

@@ -55,6 +55,51 @@ def _print_frequency(title: str, values: dict[str, int]) -> None:
         print(f"  {key}: {count}")
 
 
+def _format_seconds(value, label: str) -> str:
+    return "N/A" if value is None else f"{float(value):.3f}s ({label})"
+
+
+def _render_time_windows(summary: dict) -> None:
+    windows = summary.get("time_windows") or {}
+    for key in ("7d", "30d"):
+        window = windows.get(key)
+        if not isinstance(window, dict):
+            continue
+        print()
+        print(f"=== Commit-Independent Window: {key} ===")
+        print(f"Window: {window.get('start') or 'UNKNOWN'} .. {window.get('end') or 'UNKNOWN'}")
+        print(
+            f"Eligible Runs: {window.get('eligible_runs', 0)} "
+            f"| Distinct Commits: {window.get('distinct_commits', 0)}"
+        )
+        print(
+            f"Incidents: {window.get('incident_count', 0)} "
+            f"(recovered={window.get('recovered_incidents', 0)}, "
+            f"open={window.get('open_incidents', 0)})"
+        )
+        print(
+            f"MTTD (failing run start->result): {_format_seconds(window.get('mttd_seconds'), 'proxy')} "
+            f"| MTTR (first failure->next pass): {_format_seconds(window.get('mttr_seconds'), 'observed')}"
+        )
+        _print_frequency("Failure Layer Distribution:", window.get("failure_layers") or {})
+        print("Per-case Failure / Flake Rates (non-passing cases):")
+        rows = [
+            (case_key, values)
+            for case_key, values in sorted((window.get("case_rates") or {}).items())
+            if isinstance(values, dict) and (values.get("fail") or values.get("blocked"))
+        ]
+        if not rows:
+            print("  none")
+        for case_key, values in rows:
+            print(
+                f"  {case_key}: runs={values.get('runs', 0)} "
+                f"pass={values.get('pass', 0)} fail={values.get('fail', 0)} "
+                f"blocked={values.get('blocked', 0)} "
+                f"failure_rate={float(values.get('failure_rate', 0.0)):.4f} "
+                f"flake_rate={float(values.get('flake_rate', 0.0)):.4f}"
+            )
+
+
 def render_summary(summary: dict) -> None:
     records = summary["records"]
     print("=== Website Smoke V1 Stability Summary ===")
@@ -118,6 +163,8 @@ def render_summary(summary: dict) -> None:
             f"FAIL {counts['fail']}, BLOCKED {counts['blocked']}"
         )
 
+    _render_time_windows(summary)
+
     print()
     print(f"STABILITY_STATUS={summary['status']}")
 
@@ -135,6 +182,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="archived stability_record.json root",
     )
     parser.add_argument("--site", help="configured site identifier to summarize")
+    parser.add_argument(
+        "--as-of",
+        help="explicit ISO timestamp used as the independent time-window anchor",
+    )
     parser.add_argument("--baseline-commit", help="explicit baseline SHA")
     parser.add_argument(
         "--strict-mixed-baseline",
@@ -163,13 +214,17 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     history_records, history_errors = load_history(history_path)
     archived_records = load_archived_records(records_root)
-    summary = summarize_records(
-        merge_records(history_records, archived_records),
-        last=args.last,
-        baseline_commit=args.baseline_commit,
-        strict_mixed=args.strict_mixed_baseline,
-        site=site,
-    )
+    try:
+        summary = summarize_records(
+            merge_records(history_records, archived_records),
+            last=args.last,
+            baseline_commit=args.baseline_commit,
+            strict_mixed=args.strict_mixed_baseline,
+            site=site,
+            as_of=args.as_of,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     summary["history_parse_errors"] = history_errors
 
     if args.json:

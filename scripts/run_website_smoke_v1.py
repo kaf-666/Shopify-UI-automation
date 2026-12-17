@@ -67,6 +67,10 @@ from utils.readonly_mutation_guard import (
 from utils.mutation_fingerprint import format_mutation_fingerprint_report
 from utils.site_config_validator import WEBSITE_SMOKE_V1, validate_site_config
 from utils.suite_runner import guarded_main
+from utils.request_boundary import (
+    TRANSPORT_EXPERIMENT_STATIC_CACHE_V1,
+    configure_transport_experiment,
+)
 from utils.traffic_inventory import TrafficInventory
 from utils.traffic_reduction import (
     EXPERIMENT_TELEMETRY_V1,
@@ -160,10 +164,13 @@ def run_viewport(
     traffic_reduction: Optional[TrafficReductionPolicy] = None,
     site_name: Optional[str] = None,
     mutation_policy: Optional[TransactionalMutationPolicy] = None,
+    transport_experiment: Optional[str] = None,
 ) -> Tuple[List, WebsiteSmokeV1Runner, dict]:
     runtime = create_browser(viewport, site_name=site_name)
     runner = None
     try:
+        if transport_experiment:
+            configure_transport_experiment(runtime.context, transport_experiment)
         if traffic_reduction is not None:
             # Signed Request was registered by create_browser(). This handler
             # is intentionally registered second and falls back on non-match.
@@ -179,6 +186,11 @@ def run_viewport(
             # while high-risk requests are aborted before reaching Shopify.
             mutation_policy.attach(runtime.context)
         runtime_meta = runtime.metadata()
+        if transport_experiment:
+            runtime_meta["transport_experiment"] = {
+                "experiment": transport_experiment,
+                "enabled": True,
+            }
         if traffic_reduction is not None and traffic_reduction.enabled:
             runtime_meta["traffic_reduction"] = traffic_reduction.runtime_summary()
         site = runtime.site_config or BasePage.load_site_config(site_name=runtime.site_name)
@@ -206,6 +218,12 @@ def run_viewport(
         return results, runner, runtime_meta
     finally:
         if runner is not None:
+            try:
+                snapshot = getattr(runner, "resolved_samples_snapshot", None)
+                if callable(snapshot):
+                    runtime_meta["direct_samples_resolved"] = snapshot()
+            except Exception:
+                pass
             # Finish and persist the cleanup audit while its session and
             # mutation policy still exist, including early/fatal runner exits.
             try:
@@ -428,9 +446,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         default=None,
         help="opt-in request reduction experiment (default: off)",
     )
+    parser.add_argument(
+        "--transport-experiment",
+        choices=[TRANSPORT_EXPERIMENT_STATIC_CACHE_V1],
+        default=None,
+        help="opt-in transport experiment (default: off)",
+    )
     args = parser.parse_args(argv)  # argparse exits 2 on invalid choice
     if args.traffic_reduction and not args.traffic_inventory:
         parser.error("--traffic-reduction requires --traffic-inventory")
+    if args.transport_experiment and not args.traffic_inventory:
+        parser.error("--transport-experiment requires --traffic-inventory")
 
     run_id = args.run_id or make_run_id()
     context = None
@@ -501,6 +527,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 traffic_reduction=traffic_reduction,
                 site_name=site,
                 mutation_policy=mutation_policy,
+                transport_experiment=args.transport_experiment,
             )
             runtime_by_viewport[vp] = runtime_meta
             viewport_result = _build_viewport_result(

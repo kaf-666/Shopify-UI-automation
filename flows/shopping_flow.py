@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from pages.cart_drawer import CartDrawer
 from pages.collection_page import CollectionPage
-from pages.product_page import ProductPage, PurchaseAreaReadinessError
+from pages.product_page import NoPurchasableVariantError, ProductPage, PurchaseAreaReadinessError
 from utils.browser import PAGE_NAV_TIMEOUT_MS
 from utils.case_trace import mark_recovered, step
 from utils.cart_cleanup import (CartStateUnavailable, cleanup_cart_session, read_cart, storefront_origin)
@@ -383,6 +383,23 @@ class ShoppingFlow:
         self.state["size"] = size
         return size
 
+    def select_purchasable_variant(self) -> tuple[str, str]:
+        """Select the first purchasable color/size combination."""
+        with step("pdp.select_purchasable_variant"):
+            prod = self.state["prod"]
+            if hasattr(prod, "select_purchasable_variant"):
+                try:
+                    color, size = prod.select_purchasable_variant()
+                except NoPurchasableVariantError as exc:
+                    raise FlowError("NO_PURCHASABLE_VARIANT", str(exc)) from exc
+            else:
+                # Compatibility for existing lightweight flow test doubles.
+                color = prod.select_color()
+                size = prod.select_size()
+        self.state["color"] = color
+        self.state["size"] = size
+        return color, size
+
     def capture_pdp_state(self, *, title=None, price=None) -> dict:
         """记录加购前的 PDP 状态（标题、价格与 URL）。"""
         prod = self.state["prod"]
@@ -508,8 +525,7 @@ class ShoppingFlow:
         self.open_collection()
         self.open_product()
         self.validate_purchase_area()
-        color = self.select_color()
-        size = self.select_size()
+        color, size = self.select_purchasable_variant()
         self.capture_pdp_state()
         self.add_to_cart()
         self.capture_cart_state()

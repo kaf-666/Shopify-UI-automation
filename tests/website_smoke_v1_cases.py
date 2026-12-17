@@ -57,8 +57,18 @@ from pages.checkout_page import CheckoutPage
 from pages.collection_page import CollectionPage
 from pages.home_page import HomePage
 from pages.navigation import NavigationPage
-from pages.product_page import ProductPage, PurchaseAreaReadinessError
+from pages.product_page import (
+    NoPurchasableVariantError,
+    ProductPage,
+    PurchaseAreaReadinessError,
+)
 from pages.search_page import SearchPage, SearchResultNavigationError
+from utils.sample_resolver import (
+    SampleHealthError,
+    SampleResolutionError,
+    SampleResolver,
+    parse_full_sample_plans,
+)
 from utils.actionability import ElementObscuredError
 from utils.case_policy import (
     MAX_CASE_ATTEMPTS,
@@ -223,6 +233,15 @@ class WebsiteSmokeV1Runner:
 
         self.full_samples = full_samples(site_config)
         self.sample_slots = [sample["slot"] for sample in self.full_samples]
+        try:
+            plans = parse_full_sample_plans(site_config)
+        except ValueError:
+            plans = []
+        self.sample_plans = {plan.slot: plan for plan in plans}
+        self._resolved_samples = {}
+        self._resolved_products = {}
+        self._probed_products = {}
+        self._probed_purchases = {}
         self.expected_case_ids = website_case_ids(self.sample_slots)
 
         self._cases: Dict[str, tuple] = {}
@@ -742,6 +761,14 @@ class WebsiteSmokeV1Runner:
             self._update_cleanup_summary()
 
     # ------------------------------------------------------------ 一致性辅助
+    def _flow_select_purchasable_variant(self) -> tuple[str, str]:
+        """Use the combined selector when available; keep legacy doubles alive."""
+        if hasattr(self.flow, "select_purchasable_variant"):
+            return self.flow.select_purchasable_variant()
+        color = self.flow.select_color()
+        size = self.flow.select_size()
+        return color, size
+
     def _capture_selected_variant(self) -> None:
         """记录 PDP 当前选中颜色 / 尺码到 flow state（基于 radio.checked）。"""
         prod = self.flow.state["prod"]
@@ -964,6 +991,136 @@ class WebsiteSmokeV1Runner:
         "cart_identity", "product_match_basis", "_last_cart_read_diagnostic",
     )
 
+    def resolved_samples_snapshot(self) -> list[dict]:
+        """Return bounded per-slot candidate/fallback metadata for artifacts."""
+        plans = getattr(self, "sample_plans", None) or {}
+        resolved_map = getattr(self, "_resolved_samples", None) or {}
+        snapshot: list[dict] = []
+        for slot in sorted(plans):
+            resolved = resolved_map.get(slot)
+            if resolved is not None:
+                snapshot.append(resolved.to_metadata())
+            else:
+                snapshot.append(
+                    {
+                        "slot": slot,
+                        "option_model": plans[slot].option_model,
+                        "candidate_count": len(plans[slot].candidates),
+                        "status": "NOT_RESOLVED",
+                    }
+                )
+        return snapshot
+
+    def _probe_direct_candidate(self, plan, candidate, index, count):
+        product = ProductPage(
+            self.page,
+            self.site_config,
+            self.viewport,
+            option_profile=dict(candidate.option_profile),
+        )
+        try:
+            product.open_url(candidate.url)
+        except Exception as exc:
+            if self._cf_detected():
+                self._mark_cf()
+                raise FlowError(
+                    "PAGE_LOAD_FAILURE",
+                    "AUTOMATION_ACCESS: Cloudflare Stability Failure | direct PDP open",
+                ) from exc
+            raise FlowError(
+                "DIRECT_PDP_LANDING_FAILURE",
+                f"{type(exc).__name__}: {exc}",
+            ) from exc
+        if self._cf_detected():
+            self._mark_cf()
+            raise FlowError(
+                "PAGE_LOAD_FAILURE",
+                "AUTOMATION_ACCESS: Cloudflare Stability Failure | direct PDP candidate",
+            )
+        actual_path = urlparse(self.page.url).path.rstrip("/")
+        expected_path = urlparse(candidate.url).path.rstrip("/")
+        if not actual_path.startswith("/products/") or (
+            expected_path and actual_path != expected_path
+        ):
+            raise SampleHealthError(
+                "SAMPLE_PATH_MISMATCH",
+                f"expected_path={expected_path} actual_path={actual_path}",
+            )
+        try:
+            purchase = product.validate_purchase_area(phase="pre_selection")
+        except PurchaseAreaReadinessError as exc:
+            raise SampleHealthError(
+                "SAMPLE_PURCHASE_AREA_UNAVAILABLE", str(exc)
+            ) from exc
+        model_check = product.verify_option_model(plan.option_model)
+        if model_check.get("status") == "MISMATCH":
+            raise SampleHealthError(
+                "OPTION_MODEL_MISMATCH",
+                f"declared={plan.option_model} detected={model_check.get('detected')}",
+            )
+        try:
+            color, size = product.select_purchasable_variant()
+        except NoPurchasableVariantError as exc:
+            raise SampleHealthError("NO_PURCHASABLE_VARIANT", str(exc)) from exc
+        except PurchaseAreaReadinessError as exc:
+            raise SampleHealthError("SAMPLE_READINESS_FAILED", str(exc)[:240]) from exc
+        self._probed_products[plan.slot] = product
+        self._probed_purchases[plan.slot] = purchase
+        return {
+            "selected_variant": {"color": color, "size": size},
+            "purchase": {
+                "colors": int(purchase.get("colors", 0)),
+                "sizes": int(purchase.get("sizes", 0)),
+            },
+            "option_model_check": {
+                key: model_check.get(key)
+                for key in (
+                    "declared",
+                    "detected",
+                    "confidence",
+                    "status",
+                    "color_axis",
+                    "size_axis",
+                    "evidence",
+                )
+            },
+        }
+
+    def _resolve_direct_sample(self, slot: int):
+        cached = getattr(self, "_resolved_samples", {}).get(slot)
+        if cached is not None:
+            return (
+                cached,
+                self._resolved_products[slot],
+                self._probed_purchases.get(slot, {}),
+            )
+        plans = getattr(self, "sample_plans", None) or {}
+        plan = plans.get(slot)
+        if plan is None:
+            return None
+        if not hasattr(self, "_resolved_samples"):
+            self._resolved_samples = {}
+            self._resolved_products = {}
+            self._probed_products = {}
+            self._probed_purchases = {}
+        try:
+            resolved = SampleResolver().resolve(
+                plan, self._probe_direct_candidate
+            )
+        except SampleResolutionError as exc:
+            self._probed_products.pop(slot, None)
+            self._probed_purchases.pop(slot, None)
+            raise FlowError(exc.category, str(exc)) from exc
+        product = self._probed_products.pop(slot, None)
+        purchase = self._probed_purchases.pop(slot, {})
+        if product is None:
+            raise FlowError(
+                "DIRECT_PDP_LANDING_FAILURE", "sample probe returned no page object"
+            )
+        self._resolved_samples[slot] = resolved
+        self._resolved_products[slot] = product
+        return resolved, product, purchase
+
     def _prepare_independent_direct_sample(self, slot: int) -> None:
         """Make each Direct sample start from verified empty cart and fresh state."""
         for key in self._DIRECT_TRANSIENT_FLOW_KEYS:
@@ -984,6 +1141,45 @@ class WebsiteSmokeV1Runner:
     def _c_direct01(self, slot: int = 1) -> str:
         """Direct PDP Landing：固定商品样本直达 PDP，购买区完整初始化。"""
         self._prepare_independent_direct_sample(slot)
+        plans = getattr(self, "sample_plans", None) or {}
+        if slot in plans:
+            resolved, prod, purchase = self._resolve_direct_sample(slot)
+            if not purchase:
+                # Only reachable for a cached resolution (e.g. repeated case
+                # invocation): read minimal session state from the page.
+                purchase = prod.validate_purchase_area(phase="pre_selection")
+            self.flow.state["prod"] = prod
+            self.state[f"direct_{slot}_prod"] = prod
+            path = urlparse(self.page.url).path
+            self.state[f"direct_{slot}_path"] = path
+            title, price = purchase["title"], purchase["price"]
+            color_count, size_count = purchase["colors"], purchase["sizes"]
+            self.flow.capture_pdp_state(title=title, price=price)
+            self.state[f"direct_{slot}_stored_title"] = self._stored_title(prod, title)
+            self.state[f"direct_{slot}_price"] = price
+            self.state[f"direct_{slot}_resolved"] = resolved
+            model = resolved.option_model
+            model_status = (
+                resolved.probe.get("option_model_check", {}).get("status", "UNCONFIRMED")
+                if isinstance(resolved.probe, dict)
+                else "UNCONFIRMED"
+            )
+            fallback_reasons = ",".join(
+                str(item.get("reason") or "UNKNOWN") for item in resolved.failures
+            )
+            suffix = (
+                f" sample_candidate={resolved.candidate_index + 1}/{resolved.candidate_count}"
+                f" fallback_used={str(resolved.fallback_used).lower()}"
+                f" option_model_check={model_status}"
+            )
+            if fallback_reasons:
+                suffix += f" fallback_reasons={fallback_reasons}"
+            return (
+                f"entry_mode=DIRECT product_sample=P{slot} option_model={model} "
+                f"product_path={path} title={title[:40]!r} price={price} "
+                f"color_options={color_count} size_options={size_count} "
+                "pre_selection_ready=True" + suffix
+            )
         samples = getattr(self, "full_samples", None)
         sample = self._sample(slot) if samples else None
         prod = self._product_page(sample) if sample else ProductPage(
@@ -1033,18 +1229,31 @@ class WebsiteSmokeV1Runner:
         price = state.get(f"direct_{slot}_price")
         if price is not None and hasattr(self.flow, "state"):
             self.flow.state["pdp_price"] = price
-        try:
-            color = self.flow.select_color()
-        except FlowError:
-            raise
-        except Exception as exc:
-            raise FlowError("DIRECT_PDP_COLOR_SELECTION_FAILURE", f"{type(exc).__name__}: {exc}") from exc
-        try:
-            size = self.flow.select_size()
-        except FlowError:
-            raise
-        except Exception as exc:
-            raise FlowError("DIRECT_PDP_SIZE_SELECTION_FAILURE", f"{type(exc).__name__}: {exc}") from exc
+        if hasattr(self.flow, "select_purchasable_variant"):
+            try:
+                color, size = self.flow.select_purchasable_variant()
+            except FlowError:
+                raise
+            except Exception as exc:
+                raise FlowError(
+                    "DIRECT_PDP_VARIANT_SELECTION_FAILURE",
+                    f"{type(exc).__name__}: {exc}",
+                ) from exc
+        else:
+            # Existing unit fixtures synthesize a minimal flow with only the
+            # legacy single-axis selection methods.
+            try:
+                color = self.flow.select_color()
+            except FlowError:
+                raise
+            except Exception as exc:
+                raise FlowError("DIRECT_PDP_COLOR_SELECTION_FAILURE", f"{type(exc).__name__}: {exc}") from exc
+            try:
+                size = self.flow.select_size()
+            except FlowError:
+                raise
+            except Exception as exc:
+                raise FlowError("DIRECT_PDP_SIZE_SELECTION_FAILURE", f"{type(exc).__name__}: {exc}") from exc
         if hasattr(prod, "get_price") and hasattr(self, "state"):
             try:
                 selected_price = prod.get_price()
@@ -1094,19 +1303,27 @@ class WebsiteSmokeV1Runner:
     def _add_direct_product(self, index: int) -> dict:
         """Add one configured Full sample and return its expected identity."""
         sample = self.full_samples[index]
-        prod = self._product_page(sample)
+        slot = sample["slot"]
+        plans = getattr(self, "sample_plans", None) or {}
+        resolved = None
+        if slot in plans:
+            resolved, _, _ = self._resolve_direct_sample(slot)
+            prod = self._resolved_products[slot]
+        else:
+            prod = self._product_page(sample)
         self.flow.state["prod"] = prod
-        prod.open_url(sample["url"])
+        prod.open_url(resolved.url if resolved is not None else sample["url"])
         purchase = self.flow.validate_purchase_area(phase="pre_selection")
         self.flow.capture_pdp_state(title=purchase["title"], price=purchase["price"])
-        color = self.flow.select_color()
-        size = self.flow.select_size()
+        color, size = self._flow_select_purchasable_variant()
         self.flow.add_to_cart()
         self.flow.capture_cart_state()
         return {
             "index": index,
-            "slot": sample["slot"],
-            "option_model": sample["option_model"],
+            "slot": slot,
+            "option_model": (
+                resolved.option_model if resolved is not None else sample["option_model"]
+            ),
             "path": urlparse(self.page.url).path.rstrip("/"),
             "title": purchase["title"],
             "price": purchase["price"],
@@ -1369,8 +1586,7 @@ class WebsiteSmokeV1Runner:
             raise FlowError("SEARCH_PURCHASE_AREA_NOT_AVAILABLE", str(exc)) from exc
         try:
             self.flow.capture_pdp_state(title=purchase["title"], price=purchase["price"])
-            color = self.flow.select_color()
-            size = self.flow.select_size()
+            color, size = self._flow_select_purchasable_variant()
             selected_price = prod.get_price()
             if selected_price:
                 self.flow.state["pdp_price"] = selected_price
@@ -1492,8 +1708,7 @@ class WebsiteSmokeV1Runner:
         purchase = self.flow.validate_purchase_area(phase="pre_selection")
         try:
             self.flow.capture_pdp_state(title=purchase["title"], price=purchase["price"])
-            color = self.flow.select_color()
-            size = self.flow.select_size()
+            color, size = self._flow_select_purchasable_variant()
             prod.wait_purchase_ready(phase="post_selection", expected_color=color, expected_size=size)
             selected_price = prod.get_price()
             if selected_price:

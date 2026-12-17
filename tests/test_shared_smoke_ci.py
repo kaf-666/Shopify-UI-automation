@@ -152,3 +152,60 @@ def test_main_reports_only_a_constant_error_on_infrastructure_failure(monkeypatc
     monkeypatch.setattr(ci, "run_step", fail)
     assert ci.main(["--step", "smoke"]) == 2
     assert capsys.readouterr().out == "CI smoke: FAIL (CURRENT_CI_STEP_FAILED)\n"
+
+
+def test_smoke_experiment_flags_are_opt_in_validated_and_append_inventory(tmp_path):
+    context = {"identity": {"run_id": "run-1", "site": "mondressy",
+                            "suite": "website_smoke_v1", "viewport": "both"},
+               "context_path": "artifacts/ci/run-1/run_context.json"}
+    target = ci.Target("mondressy", "website_smoke_v1", "both")
+
+    default = target.commands("smoke", context)[0]
+    assert "--traffic-inventory" not in default
+    assert "--transport-experiment" not in default and "--traffic-reduction" not in default
+
+    candidate = target.commands(
+        "smoke",
+        context,
+        transport_experiment="static-cache-v1",
+        traffic_reduction="telemetry-v1",
+    )[0]
+    assert candidate.count("--traffic-inventory") == 1
+    assert candidate[-4:] == [
+        "--transport-experiment", "static-cache-v1",
+        "--traffic-reduction", "telemetry-v1",
+    ]
+
+    existing_inventory = ci.Target("shirees", "website_smoke_v1", "both").commands(
+        "smoke", context, transport_experiment="static-cache-v1"
+    )[0]
+    assert existing_inventory.count("--traffic-inventory") == 1
+
+    with pytest.raises(runs.RunContextError, match="CI_TRANSPORT_EXPERIMENT_INVALID"):
+        target.commands("smoke", context, transport_experiment="guess")
+    with pytest.raises(runs.RunContextError, match="CI_TRAFFIC_REDUCTION_INVALID"):
+        target.commands("smoke", context, traffic_reduction="guess")
+    with pytest.raises(runs.RunContextError, match="CI_EXPERIMENT_REQUIRES_FULL"):
+        ci.Target("mondressy", "website_smoke_readonly_v1", "both").commands(
+            "smoke", context, transport_experiment="static-cache-v1"
+        )
+
+
+def test_dispatcher_passes_validated_experiment_env_to_smoke_command(monkeypatch, tmp_path):
+    context = prepare(monkeypatch, tmp_path, site="mondressy", suite="website_smoke_v1")
+    env = {
+        **environment(context),
+        "CI_TRANSPORT_EXPERIMENT": "static-cache-v1",
+        "CI_TRAFFIC_REDUCTION": "telemetry-v1",
+    }
+    calls = []
+    def capture(args, *, workspace, environ):
+        calls.append(args)
+        return 0
+    assert ci.run_step("smoke", workspace=tmp_path, environ=env, executor=capture) == 0
+    args = calls[0]
+    assert "--traffic-inventory" in args
+    assert args[-4:] == [
+        "--transport-experiment", "static-cache-v1",
+        "--traffic-reduction", "telemetry-v1",
+    ]

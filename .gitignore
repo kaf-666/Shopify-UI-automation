@@ -20,6 +20,7 @@ screenshots/
 videos/
 
 # Cache / temporary
+.ci-cache/
 .firecrawl/
 .pytest_cache/
 .mypy_cache/

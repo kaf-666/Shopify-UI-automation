@@ -29,6 +29,7 @@ from utils.browser import (
     create_browser,
     resolve_template,
 )
+from utils.config import UniqueKeySafeLoader
 
 SITE_CFG = PROJECT_ROOT / "configs" / "sites" / "mondressy.yaml"
 SETTLE_MS = 2500
@@ -40,7 +41,7 @@ def load_site_config() -> dict:
     if not SITE_CFG.exists():
         raise FileNotFoundError(SITE_CFG)
     with open(SITE_CFG, "r", encoding="utf-8") as fh:
-        data = yaml.safe_load(fh) or {}
+        data = yaml.load(fh, Loader=UniqueKeySafeLoader) or {}
     if not isinstance(data, dict) or not isinstance(data.get("pages"), dict):
         raise ValueError("mondressy.yaml must contain site + pages mapping")
     return data

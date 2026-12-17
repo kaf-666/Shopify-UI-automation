@@ -12,10 +12,12 @@ import os
 import re
 import tempfile
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 from platform import python_version
 from typing import Any, Iterable, Optional
+from utils.case_policy import FAILURE_LAYERS
 from utils.errors import contains_sensitive_binding
 from utils.smoke_case_contract import WEBSITE_CASE_IDS
 
@@ -26,6 +28,7 @@ FULL_CASES_MIN_PER_VIEWPORT = 19  # two Direct samples (slots 1 and 3)
 FULL_CASES_BOTH = FULL_CASES_PER_VIEWPORT * 2
 HISTORY_FILENAME = "stability-history.jsonl"
 STABILITY_SCHEMA_VERSION = 2
+DEFAULT_WINDOW_DAYS = (7, 30)
 VALID_TRIGGERS = {"TIMER", "MANUAL", "SCM", "OTHER", "UNKNOWN"}
 VALID_STABILITY_STATUSES = {
     "COLLECTING",
@@ -186,6 +189,11 @@ def _failure_classification(case: dict) -> str:
     return value or "UNKNOWN_FAILURE"
 
 
+def _failure_layer(case: dict) -> str:
+    value = str(case.get("failure_layer") or "").strip().upper()
+    return value if value in FAILURE_LAYERS else "UNKNOWN"
+
+
 def _failure_entries(results: dict) -> list[dict[str, str]]:
     entries: list[dict[str, str]] = []
     for viewport in results.get("viewports") or []:
@@ -201,6 +209,7 @@ def _failure_entries(results: dict) -> list[dict[str, str]]:
                     "case_id": str(case.get("case_id") or "UNKNOWN_CASE"),
                     "status": str(case.get("status") or "UNKNOWN"),
                     "classification": _failure_classification(case),
+                    "failure_layer": _failure_layer(case),
                 }
             )
 
@@ -212,6 +221,7 @@ def _failure_entries(results: dict) -> list[dict[str, str]]:
                 "case_id": "__RUN__",
                 "status": "FAIL",
                 "classification": str(fatal.get("classification")),
+                "failure_layer": _failure_layer(fatal),
             }
         )
     return entries
@@ -408,6 +418,7 @@ def _record_failures(record: dict) -> list[dict[str, str]]:
                     "case_id": str(item.get("case_id") or "UNKNOWN_CASE"),
                     "status": str(item.get("status") or "FAIL"),
                     "classification": str(item.get("classification") or "UNKNOWN_FAILURE"),
+                    "failure_layer": _failure_layer(item),
                 }
             )
         elif item:
@@ -417,6 +428,7 @@ def _record_failures(record: dict) -> list[dict[str, str]]:
                     "case_id": str(item),
                     "status": "FAIL",
                     "classification": "UNKNOWN_FAILURE",
+                    "failure_layer": "UNKNOWN",
                 }
             )
     return values
@@ -507,6 +519,248 @@ def _status_for_records(records: list[dict], target: int, strict_mixed: bool = F
     return "UNSTABLE"
 
 
+def _parse_iso_datetime(value: Any) -> Optional[datetime]:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _record_finished_at(record: dict) -> Optional[datetime]:
+    for field in ("finished_at", "started_at"):
+        parsed = _parse_iso_datetime(record.get(field))
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _record_failed(record: dict) -> bool:
+    status = str(record.get("overall_status") or "").strip().upper()
+    result = str(record.get("jenkins_result") or "").strip().upper()
+    if status and status != "PASS":
+        return True
+    if result and result != "SUCCESS":
+        return True
+    if status or result:
+        return False
+    return bool(_record_failures(record))
+
+
+def _window_case_rates(records: list[dict]) -> dict[str, dict[str, float | int]]:
+    """Per-case non-pass and intermittent-failure rates within the window.
+
+    ``failure_rate`` is (FAIL + BLOCKED) / observations.  ``flake_rate`` uses
+    the same ratio only when the case both passed and did not pass inside the
+    window (intermittent); a case that never passed has flake_rate 0 and a
+    failure_rate of 1, so consistently broken cases are not mislabeled flaky.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    for record in records:
+        for item in record.get("case_statuses") or []:
+            if not isinstance(item, dict):
+                continue
+            viewport = str(item.get("viewport") or "unknown")
+            case_id = str(item.get("case_id") or "UNKNOWN_CASE")
+            status = str(item.get("status") or "UNKNOWN").lower()
+            if status not in {"pass", "fail", "blocked"}:
+                continue
+            bucket = counts.setdefault(
+                f"{viewport}/{case_id}",
+                {"runs": 0, "pass": 0, "fail": 0, "blocked": 0},
+            )
+            bucket["runs"] += 1
+            bucket[status] += 1
+    rates: dict[str, dict[str, float | int]] = {}
+    for key in sorted(counts):
+        bucket = counts[key]
+        failed = bucket["fail"] + bucket["blocked"]
+        failure_rate = round(failed / bucket["runs"], 4) if bucket["runs"] else 0.0
+        flake_rate = failure_rate if bucket["pass"] > 0 and failed > 0 else 0.0
+        rates[key] = {**bucket, "failure_rate": failure_rate, "flake_rate": flake_rate}
+    return rates
+
+
+def _window_failure_layers(
+    records: list[dict],
+) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
+    totals: Counter[str] = Counter()
+    by_case: dict[str, Counter[str]] = {}
+    for record in records:
+        for entry in _record_failures(record):
+            layer = entry["failure_layer"]
+            totals[layer] += 1
+            key = f"{entry['viewport']}/{entry['case_id']}"
+            by_case.setdefault(key, Counter())[layer] += 1
+    return (
+        {layer: totals[layer] for layer in sorted(totals)},
+        {
+            key: {layer: bucket[layer] for layer in sorted(bucket)}
+            for key, bucket in sorted(by_case.items())
+        },
+    )
+
+
+def _window_incident_metrics(records: list[dict]) -> dict[str, Any]:
+    """Compute proxy MTTD/MTTR from eligible observed runs in one window.
+
+    A failed run is overall_status != PASS (or jenkins_result != SUCCESS).
+    Consecutive failed eligible runs form one incident.  MTTD is the first
+    failing run's start -> completion duration (the point the failure result
+    becomes observable by this CI).  MTTR is the time from that first
+    completion to the next passing run's completion.  A trailing unresolved
+    incident increments open_incidents and contributes no MTTR sample.
+    """
+    ordered: list[tuple[datetime, Optional[datetime], dict]] = []
+    for record in records:
+        finished = _record_finished_at(record)
+        if finished is None:
+            continue
+        ordered.append((finished, _parse_iso_datetime(record.get("started_at")), record))
+    ordered.sort(
+        key=lambda item: (
+            item[0],
+            _int_value(item[2].get("build_number")),
+            str(item[2].get("run_id") or ""),
+        )
+    )
+    incident_count = 0
+    recovered = 0
+    active = False
+    detected_at: Optional[datetime] = None
+    mttd_samples: list[float] = []
+    mttr_samples: list[float] = []
+    for finished, started, record in ordered:
+        if _record_failed(record):
+            if not active:
+                active = True
+                incident_count += 1
+                if started is not None and finished >= started:
+                    mttd_samples.append((finished - started).total_seconds())
+                detected_at = finished
+        elif active:
+            recovered += 1
+            if detected_at is not None and finished >= detected_at:
+                mttr_samples.append((finished - detected_at).total_seconds())
+            active = False
+            detected_at = None
+
+    def _mean(values: list[float]) -> Optional[float]:
+        if not values:
+            return None
+        return round(sum(values) / len(values), 3)
+
+    return {
+        "incident_count": incident_count,
+        "recovered_incidents": recovered,
+        "open_incidents": 1 if active else 0,
+        "mttd_seconds": _mean(mttd_samples),
+        "mttr_seconds": _mean(mttr_samples),
+        "mttd_samples": len(mttd_samples),
+        "mttr_samples": len(mttr_samples),
+    }
+
+
+def _empty_window_metrics(days: int) -> dict[str, Any]:
+    return {
+        "days": int(days),
+        "start": None,
+        "end": None,
+        "eligible_runs": 0,
+        "distinct_commits": 0,
+        "case_rates": {},
+        "failure_layers": {},
+        "failure_layers_by_case": {},
+        "incident_count": 0,
+        "recovered_incidents": 0,
+        "open_incidents": 0,
+        "mttd_seconds": None,
+        "mttr_seconds": None,
+        "mttd_samples": 0,
+        "mttr_samples": 0,
+    }
+
+
+def build_time_window_summary(
+    records: Iterable[dict],
+    *,
+    window_days: Iterable[int] = DEFAULT_WINDOW_DAYS,
+    as_of: Optional[Any] = None,
+) -> dict[str, dict[str, Any]]:
+    """Build commit-independent per-case/failure/MTTR windows from records.
+
+    Window end defaults to the newest eligible record's completion time, or an
+    explicit ``as_of`` ISO timestamp/datetime.  Every eligible complete-both
+    record within the window is included regardless of commit SHA.
+    """
+    eligible = [
+        record
+        for record in records
+        if isinstance(record, dict)
+        and str(record.get("suite") or "").strip() == "website-smoke-v1"
+        and is_record_eligible(record)
+    ]
+    if as_of is not None:
+        anchor = as_of if isinstance(as_of, datetime) else _parse_iso_datetime(as_of)
+        if anchor is None:
+            raise ValueError("invalid as_of timestamp")
+        if anchor.tzinfo is None:
+            anchor = anchor.replace(tzinfo=timezone.utc)
+        anchor = anchor.astimezone(timezone.utc)
+    else:
+        times = [item for item in (_record_finished_at(record) for record in eligible) if item is not None]
+        anchor = max(times) if times else None
+
+    summary: dict[str, dict[str, Any]] = {}
+    for raw_days in window_days:
+        days = int(raw_days)
+        if days <= 0:
+            raise ValueError("window days must be positive")
+        key = f"{days}d"
+        if anchor is None:
+            summary[key] = _empty_window_metrics(days)
+            continue
+        window_start = anchor - timedelta(days=days)
+        window_records = [
+            record
+            for record in eligible
+            if (finished := _record_finished_at(record)) is not None
+            and window_start <= finished <= anchor
+        ]
+        window_records.sort(
+            key=lambda record: (
+                _record_finished_at(record),
+                _int_value(record.get("build_number")),
+                str(record.get("run_id") or ""),
+            )
+        )
+        failure_layers, failure_layers_by_case = _window_failure_layers(window_records)
+        commits = {
+            str(record.get("commit_sha") or "").strip()
+            for record in window_records
+            if str(record.get("commit_sha") or "").strip()
+        }
+        summary[key] = {
+            "days": days,
+            "start": window_start.isoformat(),
+            "end": anchor.isoformat(),
+            "eligible_runs": len(window_records),
+            "distinct_commits": len(commits),
+            "case_rates": _window_case_rates(window_records),
+            "failure_layers": failure_layers,
+            "failure_layers_by_case": failure_layers_by_case,
+            **_window_incident_metrics(window_records),
+        }
+    return summary
+
+
 def summarize_records(
     records: Iterable[dict],
     *,
@@ -514,6 +768,7 @@ def summarize_records(
     baseline_commit: Optional[str] = None,
     strict_mixed: bool = False,
     site: Optional[str] = None,
+    as_of: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Summarize the latest N eligible records for one suite/site baseline."""
     target = max(1, int(last))
@@ -551,6 +806,7 @@ def summarize_records(
             "target_builds": target,
             "records": [],
             "status": "MIXED_SITE",
+            "time_windows": {},
         }
     else:
         # Legacy records without a site remain readable, but never qualify for
@@ -599,6 +855,7 @@ def summarize_records(
         "target_builds": target,
         "records": selected,
         "status": status,
+        "time_windows": build_time_window_summary(qualifying_records, as_of=as_of),
         # Execution health and the historical business window have separate
         # identities: a fatal run on a new SHA cannot inherit the old STABLE.
         "latest_execution": ({

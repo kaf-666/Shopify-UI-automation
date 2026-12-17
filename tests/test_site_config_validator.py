@@ -11,6 +11,8 @@ import scripts.run_website_smoke_v1 as full_cli
 import utils.browser as browser
 from utils.artifacts import site_scoped_artifact_dir
 from utils.browser import BrowserConfigError, load_site_config
+from utils.config import load_yaml_mapping
+from utils.errors import CliConfigError
 from utils.site_config_validator import (
     WEBSITE_SMOKE_V1,
     SiteConfigValidationError,
@@ -201,6 +203,131 @@ def test_browser_validates_before_playwright_start(monkeypatch) -> None:
     with pytest.raises(BrowserConfigError) as exc_info:
         browser.create_browser("desktop", settings=settings)
     assert exc_info.value.category == "INVALID_SITE_CONFIG"
+
+
+def test_full_requires_full_samples_even_with_legacy_direct_urls() -> None:
+    config = _profile()
+    del config["pages"]["product"]["full_samples"]
+    assert config["pages"]["product"]["direct_urls"]
+
+    _assert_error(config, "INVALID_SITE_CONFIG")
+    _assert_error(config, "INVALID_SITE_CONFIG", suite=WEBSITE_SMOKE_V1)
+
+
+def test_full_rejects_duplicate_sample_urls() -> None:
+    config = _profile()
+    samples = config["pages"]["product"]["full_samples"]
+    assert len(samples) >= 2
+    samples[1]["url"] = samples[0]["url"]
+
+    _assert_error(config, "INVALID_SITE_CONFIG")
+
+
+def test_full_rejects_unsupported_option_model() -> None:
+    config = _profile()
+    config["pages"]["product"]["full_samples"][0]["option_model"] = "venia_plugin"
+
+    _assert_error(config, "INVALID_SITE_CONFIG")
+
+
+def test_full_accepts_candidate_pools_with_profile_inheritance() -> None:
+    config = _profile()
+    primary = config["pages"]["product"]["full_samples"][0]
+    primary["candidates"] = [
+        "/products/mondressy-candidate-a",
+        {"url": "/products/mondressy-candidate-b"},
+    ]
+
+    validated = _validate(config, suite=WEBSITE_SMOKE_V1)
+
+    assert len(validated["pages"]["product"]["full_samples"][0]["candidates"]) == 2
+
+
+def test_full_rejects_duplicate_candidate_urls() -> None:
+    config = _profile()
+    primary = config["pages"]["product"]["full_samples"][0]
+    primary["candidates"] = [
+        primary["url"],
+    ]
+
+    _assert_error(config, "INVALID_SITE_CONFIG")
+
+
+def test_full_rejects_candidate_url_collisions_across_slots() -> None:
+    config = _profile()
+    samples = config["pages"]["product"]["full_samples"]
+    samples[0]["candidates"] = [{"url": samples[1]["url"]}]
+
+    _assert_error(config, "INVALID_SITE_CONFIG")
+
+
+def test_full_rejects_candidate_model_or_slot_changes_and_unknown_profile() -> None:
+    config = _profile()
+    primary = config["pages"]["product"]["full_samples"][0]
+    primary["candidates"] = [
+        {
+            "url": "/products/mondressy-candidate-a",
+            "option_model": "color_size_plugin",
+        }
+    ]
+    _assert_error(config, "INVALID_SITE_CONFIG")
+
+    config = _profile()
+    primary = config["pages"]["product"]["full_samples"][0]
+    primary["candidates"] = [
+        {"url": "/products/mondressy-candidate-a", "slot": 2}
+    ]
+    _assert_error(config, "INVALID_SITE_CONFIG")
+
+    config = _profile()
+    primary = config["pages"]["product"]["full_samples"][0]
+    primary["candidates"] = [
+        {
+            "url": "/products/mondressy-candidate-a",
+            "option_profile": "missing_profile",
+        }
+    ]
+    _assert_error(config, "INVALID_SITE_CONFIG")
+
+
+def test_full_rejects_candidate_pool_over_limit() -> None:
+    config = _profile()
+    primary = config["pages"]["product"]["full_samples"][0]
+    primary["candidates"] = [
+        {"url": f"/products/mondressy-candidate-{index}"} for index in range(4)
+    ]
+
+    _assert_error(config, "INVALID_SITE_CONFIG")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "site: mondressy\nsite: shirees\n",
+        "pages:\n  home:\n    url: /a\n    url: /b\n",
+        "pages:\n  list:\n    - key: one\n      key: two\n",
+    ],
+)
+def test_yaml_duplicate_keys_are_rejected_with_parse_category(tmp_path, text: str) -> None:
+    path = tmp_path / "duplicate.yaml"
+    path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(CliConfigError) as exc_info:
+        load_yaml_mapping(path, "site config")
+    assert exc_info.value.category == "YAML_PARSE_ERROR"
+
+
+def test_yaml_loader_still_accepts_ordinary_and_anchored_mappings(tmp_path) -> None:
+    path = tmp_path / "valid.yaml"
+    path.write_text(
+        "defaults: &defaults\n  by: css\n  value: '#logo'\n"
+        "selectors:\n  <<: *defaults\n  value: '#cart'\n",
+        encoding="utf-8",
+    )
+
+    data = load_yaml_mapping(path, "site config")
+
+    assert data["selectors"] == {"by": "css", "value": "#cart"}
 
 
 def test_artifacts_and_stability_history_keep_sites_isolated(tmp_path) -> None:

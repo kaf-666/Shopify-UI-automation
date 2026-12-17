@@ -111,6 +111,22 @@ def test_adapter_keeps_both_platforms_and_does_not_interpolate_user_parameters_i
     assert "pip install --upgrade" not in ADAPTER
 
 
+def test_adapter_uses_repo_local_cache_with_safe_fallback_and_no_new_agent_requirements():
+    assert "agent any" in entry("Jenkinsfile.full.shirees")
+    assert "scripts/ci_cache.py" in ADAPTER
+    for command in ("deps-check", "deps-save", "browsers-check", "browsers-save"):
+        assert command in ADAPTER
+    assert "--cache-dir .ci-cache/pip" in ADAPTER
+    assert "Dependency cache: HIT" in ADAPTER and "Dependency cache: MISS" in ADAPTER
+    assert "Playwright browser cache: HIT" in ADAPTER and "Playwright browser cache: MISS" in ADAPTER
+    assert "next build will reinstall" in ADAPTER
+    assert "def systemPythonCommand" in ADAPTER
+    assert "pip check" in ADAPTER
+    assert "lock(" not in ADAPTER and "docker" not in ADAPTER.lower()
+    assert "deleteDir()" not in ADAPTER
+    assert "triggers" not in ADAPTER
+
+
 def test_manual_integration_keeps_explicit_identity_and_no_timer():
     manual = entry("Jenkinsfile.smoke-integration-manual")
     assert "EXPECTED_SHA" in manual and "Manual Trigger Gate" in manual
