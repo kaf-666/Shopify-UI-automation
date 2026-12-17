@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 import json
+import re
 from contextlib import contextmanager
 from typing import Callable, Optional
 
@@ -46,6 +47,16 @@ GROUPED_COLOR_DISPLAY_SELECTOR = "[data-grouped-variant-color-display-value]"
 
 class PurchaseAreaReadinessError(TimeoutError):
     """购买区未在 bounded timeout 内进入稳定可测试状态。"""
+
+
+class NoPurchasableVariantError(RuntimeError):
+    """All available color/size combinations failed the readiness contract."""
+
+    category = "NO_PURCHASABLE_VARIANT"
+
+    def __init__(self, message: str, diagnostics: Optional[dict] = None):
+        super().__init__(message)
+        self.diagnostics = dict(diagnostics or {})
 
 
 class ProductPage(BasePage):
@@ -1568,3 +1579,341 @@ class ProductPage(BasePage):
             return self._size_resolver().selected_value(deadline=deadline)
         except SizeGroupNotFoundError:
             return None
+
+    # ------------------------------------------------------- variant selection
+    VARIANT_SELECTION_TIMEOUT_MS = 15_000
+    VARIANT_COMBINATION_PROBE_MS = 700
+    VARIANT_SIZE_GROUP_WAIT_MS = 5_000
+    MAX_VARIANT_ATTEMPTS = 64
+    MAX_VARIANT_COLORS = 24
+
+    @staticmethod
+    def _option_name_kind(name: object) -> str:
+        normalized = str(name or "").strip().lower()
+        if not normalized:
+            return "unknown"
+        if (
+            normalized.startswith("properties[")
+            or normalized.startswith("properties.")
+            or normalized.startswith("line_item_properties")
+        ):
+            return "plugin"
+        if normalized in {"color", "colour", "size", "option1", "option2", "option3"}:
+            return "variant"
+        if normalized.startswith(("options[", "options.")):
+            return "variant"
+        return "unknown"
+
+    @staticmethod
+    def _input_names(locator, limit: int = 40) -> list[str]:
+        names: list[str] = []
+        try:
+            total = min(int(locator.count()), limit)
+        except Exception:
+            return names
+        for index in range(total):
+            try:
+                name = locator.nth(index).get_attribute("name", timeout=300)
+            except Exception:
+                continue
+            value = str(name or "").strip()
+            if value and value not in names:
+                names.append(value)
+        return names
+
+    @staticmethod
+    def _axis_from_names(names: list[str]) -> tuple[str, str]:
+        if not names:
+            return "unknown", "no_option_input_names"
+        kinds = {ProductPage._option_name_kind(name) for name in names}
+        if kinds == {"plugin"}:
+            return "plugin", "properties_option_inputs"
+        if kinds == {"variant"}:
+            return "variant", "native_or_variant_option_inputs"
+        if kinds == {"unknown"}:
+            return "unknown", "unrecognized_option_inputs"
+        return "mixed", "mixed_option_inputs"
+
+    def _classify_color_axis(self) -> tuple[str, str]:
+        if self._color_control_strategy() == "grouped_picker":
+            return "variant", "grouped_variant_color_picker"
+        try:
+            names = self._input_names(self.color_options())
+        except Exception:
+            names = []
+        if not names:
+            try:
+                names = self._input_names(
+                    self.color_group().locator('input[type="radio"]')
+                )
+            except Exception:
+                names = []
+        return self._axis_from_names(names)
+
+    def _classify_size_axis(self) -> tuple[str, str]:
+        try:
+            resolver = self._size_resolver()
+            group = resolver.require_group()
+            names = self._input_names(
+                group.locator.locator(group.option_selector)
+            )
+        except Exception:
+            return "unknown", "no_recognized_size_group"
+        return self._axis_from_names(names)
+
+    def probe_option_model(self) -> dict:
+        """Classify the active user-facing control model from form semantics.
+
+        DOM styling alone is never used.  Active option input names distinguish
+        plugin line-item properties (``properties[...]``) from native variant
+        controls; grouped variant color pickers and configured radio groups use
+        the configured active control scope, so a single native Color
+        placeholder outside a plugin Color picker does not change P2.
+        """
+        color_axis, color_evidence = self._classify_color_axis()
+        size_axis, size_evidence = self._classify_size_axis()
+        model = {
+            ("variant", "plugin"): "color_variant_size_plugin",
+            ("plugin", "plugin"): "color_size_plugin",
+            ("variant", "variant"): "color_size_variant",
+        }.get((color_axis, size_axis))
+        if model:
+            confidence = "HIGH"
+        elif color_axis in {"unknown", "mixed"} or size_axis in {"unknown", "mixed"}:
+            confidence = "LOW"
+        else:
+            confidence = "HIGH"
+        return {
+            "detected": model or "UNKNOWN",
+            "confidence": confidence,
+            "color_axis": color_axis,
+            "size_axis": size_axis,
+            "evidence": [color_evidence, size_evidence],
+        }
+
+    def verify_option_model(self, declared_model: Optional[str]) -> dict:
+        declared = str(declared_model or "").strip()
+        probe = self.probe_option_model()
+        detected = probe["detected"]
+        if probe["confidence"] != "HIGH" or detected == "UNKNOWN":
+            status = "UNCONFIRMED"
+        elif not declared or declared == "legacy":
+            status = "UNCONFIRMED"
+        elif declared == detected:
+            status = "MATCH"
+        else:
+            status = "MISMATCH"
+        return {**probe, "declared": declared or None, "status": status}
+
+    def _grouped_available_colors(self) -> list[str]:
+        self._open_grouped_color_picker()
+        try:
+            snapshot = self._grouped_choice_snapshot()
+        except Exception:
+            snapshot = []
+        values: list[str] = []
+        selected_value = ""
+        for item in snapshot:
+            if not isinstance(item, dict) or item.get("disabled"):
+                continue
+            value = str(item.get("value") or "").strip()
+            if not value or value in values:
+                continue
+            values.append(value)
+            if item.get("selected") and not selected_value:
+                selected_value = value
+        if selected_value:
+            values = [selected_value] + [value for value in values if value != selected_value]
+        return values
+
+    def _available_color_values(self) -> list[str]:
+        if self._color_control_strategy() == "grouped_picker":
+            return self._grouped_available_colors()
+        values: list[str] = []
+        selected = ""
+        try:
+            available = self.available_options(
+                self.color_options(), self._color_option_control_config()
+            )
+        except (PlaywrightTimeoutError, RuntimeError, LookupError):
+            available = []
+        for value, radio in available:
+            normalized = str(value or "").strip()
+            if not normalized or normalized in values:
+                continue
+            values.append(normalized)
+            if not selected:
+                try:
+                    if radio.is_checked():
+                        selected = normalized
+                except Exception:
+                    pass
+        if selected:
+            values = [selected] + [value for value in values if value != selected]
+        return values
+
+    def _available_size_values(self, deadline: float) -> list[str]:
+        resolver = self._size_resolver()
+        wait_deadline = min(deadline, time.monotonic() + self.VARIANT_SIZE_GROUP_WAIT_MS / 1000.0)
+        while True:
+            try:
+                group = resolver.detect()
+            except (PlaywrightTimeoutError, RuntimeError, LookupError):
+                group = None
+            if group is not None:
+                try:
+                    options = resolver.normal_available_options()
+                except (SizeGroupNotFoundError, PlaywrightTimeoutError, RuntimeError, LookupError):
+                    return []
+                values: list[str] = []
+                for option in options:
+                    value = str(option.value or "").strip()
+                    if value and value not in values:
+                        values.append(value)
+                return values
+            if time.monotonic() >= wait_deadline:
+                return []
+            try:
+                self.page.wait_for_timeout(50)
+            except Exception:
+                return []
+
+    @staticmethod
+    def _bounded_conditions(error: Exception, readiness_report: Optional[dict]) -> list[str]:
+        conditions: list[str] = []
+        report = readiness_report if isinstance(readiness_report, dict) else {}
+        first = report.get("first_failure") if isinstance(report.get("first_failure"), dict) else None
+        if first and isinstance(first.get("conditions"), list):
+            conditions = [str(item) for item in first["conditions"]]
+        if not conditions:
+            match = re.search(r"failing_conditions=([^\\s]+)", str(error))
+            if match:
+                conditions = [
+                    item for item in match.group(1).split(",")
+                    if item and item.upper() != "NONE"
+                ]
+        return sorted(set(conditions))[:10]
+
+    def select_purchasable_variant(
+        self, *, timeout_ms: Optional[int] = None
+    ) -> tuple[str, str]:
+        """Select the first color/size combination that passes post-selection.
+
+        Only option controls are clicked; Add To Cart is never touched.  Each
+        failed combination consumes a short probe window from one shared
+        deadline instead of a fresh readiness timeout.  Infrastructure errors
+        from the selected option controls propagate unchanged.
+        """
+        started = time.monotonic()
+        configured = None
+        try:
+            product_config = self.page_config()
+            configured = product_config.get("variant_selection_timeout_ms")
+        except Exception:
+            configured = None
+        if timeout_ms is None:
+            if type(configured) is int and 1000 <= configured <= 30000:
+                budget_ms = configured
+            else:
+                budget_ms = self.VARIANT_SELECTION_TIMEOUT_MS
+        else:
+            budget_ms = max(0, int(timeout_ms))
+        deadline = started + budget_ms / 1000.0
+        report: dict = {
+            "budget_ms": budget_ms,
+            "elapsed_ms": 0,
+            "colors_considered": 0,
+            "sizes_considered": 0,
+            "attempts": [],
+            "selected": None,
+            "status": "NO_PURCHASABLE_VARIANT",
+        }
+        self.last_variant_selection_report = report
+
+        colors = self._available_color_values()[: self.MAX_VARIANT_COLORS]
+        attempts = 0
+        for color_index, color in enumerate(colors):
+            if time.monotonic() >= deadline or attempts >= self.MAX_VARIANT_ATTEMPTS:
+                break
+            report["colors_considered"] += 1
+            try:
+                selected_color = self.select_color(color)
+            except (PlaywrightTimeoutError, RuntimeError, LookupError) as exc:
+                report["attempts"].append(
+                    {
+                        "color_index": color_index + 1,
+                        "size_index": 0,
+                        "failing_conditions": [type(exc).__name__],
+                    }
+                )
+                continue
+            except PurchaseAreaReadinessError:
+                raise
+            sizes = self._available_size_values(deadline)
+            if not sizes:
+                report["attempts"].append(
+                    {
+                        "color_index": color_index + 1,
+                        "size_index": 0,
+                        "failing_conditions": ["no_available_size"],
+                    }
+                )
+                continue
+            for size_index, size in enumerate(sizes):
+                if time.monotonic() >= deadline or attempts >= self.MAX_VARIANT_ATTEMPTS:
+                    break
+                attempts += 1
+                report["sizes_considered"] += 1
+                try:
+                    selected_size = self.select_size(size)
+                except (PlaywrightTimeoutError, RuntimeError, LookupError) as exc:
+                    report["attempts"].append(
+                        {
+                            "color_index": color_index + 1,
+                            "size_index": size_index + 1,
+                            "failing_conditions": [type(exc).__name__],
+                        }
+                    )
+                    continue
+                remaining_ms = int((deadline - time.monotonic()) * 1000)
+                if remaining_ms <= 0:
+                    break
+                probe_ms = max(1, min(self.VARIANT_COMBINATION_PROBE_MS, remaining_ms))
+                try:
+                    self.wait_purchase_ready(
+                        timeout_ms=probe_ms,
+                        phase="post_selection",
+                        expected_color=selected_color,
+                        expected_size=selected_size,
+                    )
+                except PurchaseAreaReadinessError as exc:
+                    conditions = self._bounded_conditions(
+                        exc, getattr(self, "last_readiness_report", None)
+                    )
+                    report["attempts"].append(
+                        {
+                            "color_index": color_index + 1,
+                            "size_index": size_index + 1,
+                            "failing_conditions": conditions or ["post_selection_not_ready"],
+                        }
+                    )
+                    continue
+                report["status"] = "SELECTED"
+                report["selected"] = {
+                    "color": selected_color,
+                    "size": selected_size,
+                    "attempt": attempts,
+                }
+                report["elapsed_ms"] = int((time.monotonic() - started) * 1000)
+                return selected_color, selected_size
+
+        report["elapsed_ms"] = int((time.monotonic() - started) * 1000)
+        report["attempts"] = report["attempts"][: self.MAX_VARIANT_ATTEMPTS]
+        raise NoPurchasableVariantError(
+            "NO_PURCHASABLE_VARIANT "
+            f"colors_considered={report['colors_considered']} "
+            f"sizes_considered={report['sizes_considered']} "
+            f"attempts={len(report['attempts'])} "
+            f"elapsed_ms={report['elapsed_ms']}",
+            report,
+        )

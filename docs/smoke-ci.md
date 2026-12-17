@@ -66,6 +66,15 @@ for offline verification, including the 5 sites × 2 suites × 3 viewports matri
 literal argv handling on the current OS, exit codes, identity mismatch and real
 publication/acknowledgement behavior.
 
+Opt-in experiment flags are passed by the dispatcher only when the selected
+Full job environment sets `CI_TRANSPORT_EXPERIMENT=static-cache-v1` and/or
+`CI_TRAFFIC_REDUCTION=telemetry-v1`; it adds `--traffic-inventory` when the site
+does not already enable it. Readonly and invalid names fail before any child
+command. Compare accepted experiment runs against a baseline artifact directory
+with `scripts/compare_traffic_ab.py`; it consumes only sanitized aggregate
+`traffic/summary.json` and runtime counters, reports regressions, and never reads
+raw request records.
+
 Rollout uses the temporary validation task against the candidate commit: one
 Readonly pilot, the remaining Readonly profiles, then Full. Compare the result
 identity/case count, CLI status, gate statuses, publication manifest and cleanup
@@ -74,3 +83,54 @@ rollback reverts the phase's commit (entries and shared files together) to the
 previous main implementation, retaining job credentials/schedules and all
 build-specific archived evidence. Current-run presentation reads no history and
 does not change the business, cleanup or stability contracts.
+
+## Repository-local CI cache
+
+`ci/smoke_pipeline.groovy` calls `scripts/ci_cache.py` before the existing
+dependency/browser install commands. This is repository-only: `agent any`,
+stages, credentials, schedules and Jenkins plugins are unchanged.
+
+- Dependency cache key: `requirements.lock.txt` content, Python version, OS and
+  architecture. `.ci-cache/deps.key` is written only after `venv` + `pip install`
+  + `pip check` succeed. On the next build a matching marker, existing
+  `.venv` Python and passing `pip check` print `Dependency cache: HIT` and skip
+  reinstall; otherwise it prints `MISS` and reinstalls. Pip wheels use
+  `.ci-cache/pip`.
+- Browser cache key: pinned Playwright version, `chromium webkit` and platform.
+  `.ci-cache/browsers.key` is written only after `playwright install chromium
+  webkit` succeeds. A matching marker plus non-empty Playwright install
+  locations from `playwright install --dry-run` prints `Playwright browser
+  cache: HIT`; otherwise `MISS` and normal installation runs.
+- Fail-open: marker read/write/probe errors are fixed `MISS`/warning messages
+  and never skip installation or change exit codes. `.ci-cache/` and `.venv/`
+  are gitignored/untracked workspace state.
+- Limitation: the cache only benefits repeated builds on a persistent
+  workspace/agent with the same Playwright browser cache. If checkout cleans
+  untracked files or agents are ephemeral, every build is a safe `MISS` and
+  further speedup needs an administrator-provided image or persistent agent.
+
+### Rollout acceptance
+
+1. Merge/deploy the commit; run any one formal Full or Readonly job twice on the
+   same agent/workspace (do not clean workspace between runs).
+2. Build 1 (cold): both stages log `MISS`, complete normally, no new stage or
+   credential changes; build results/publication/schema gates remain unchanged.
+3. Build 2 (warm): console logs `Dependency cache: HIT` and `Playwright browser
+   cache: HIT`; `Install Dependencies` skips `venv`/`pip install`, `Install
+   Playwright Browsers` skips `playwright install`; all stages, case counts,
+   artifacts and publication remain identical.
+4. If build 2 still logs `MISS`, inspect the fixed reason
+   (`MARKER_MISSING`, `KEY_MISMATCH`, `VENV_MISSING`, `PIP_CHECK_FAILED`,
+   `BROWSER_MISSING`, `PIP_CHECK_ERROR`, `BROWSER_PROBE_ERROR`): this indicates
+   workspace cleanup/ephemeral agent or an environment mismatch, not a broken
+   cache; stop rollout and request persistent workspace/image from Jenkins admin.
+5. On `HIT` acceptance, observe two consecutive scheduled builds; then no
+   per-job change is needed for the other nine smoke jobs (each job caches on
+   its own persistent workspace).
+6. Consume the two Jenkins console logs with the offline gate:
+   `python scripts/validate_ci_cache_log.py --mode cold --log build-1.log` and
+   `python scripts/validate_ci_cache_log.py --mode warm --log build-2.log`.
+   It checks only cache evidence/reason codes and emits sanitized output.
+7. Rollback: revert the adapter/helper commit, or delete `.ci-cache/` and
+   `.venv/` in the job workspace; no Jenkins job configuration rollback is
+   required.

@@ -1,0 +1,302 @@
+"""Offline purchasable-variant traversal and option-model classification tests."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+from flows.shopping_flow import FlowError, ShoppingFlow
+from pages.product_page import NoPurchasableVariantError, ProductPage
+from utils.case_policy import failure_layer_for
+
+
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def browser(request):
+    with sync_playwright() as playwright:
+        instance = getattr(playwright, request.param).launch(headless=True)
+        yield instance
+        instance.close()
+
+
+@pytest.fixture
+def page(browser):
+    current = browser.new_page(viewport={"width": 1000, "height": 800})
+    yield current
+    current.close()
+
+
+def _config(*, timeout_ms: int | None = None) -> dict:
+    product = {
+        "url": "/products/synthetic",
+        "selectors": {
+            "purchase_area": {"by": "css", "value": "#purchase"},
+            "title": {"by": "css", "value": "#title"},
+            "price": {"by": "css", "value": "#price"},
+            "color": {"by": "css", "value": "#colors"},
+            "add_to_cart": {"by": "css", "value": "#atc"},
+        },
+        "color_option_control": {"strategy": "associated_label"},
+        "size_resolver": {
+            "models": [
+                {
+                    "id": "SYNTHETIC_SIZE",
+                    "name": "SYNTHETIC_SIZE",
+                    "group_selector": "#sizes",
+                    "option_selector": 'input[type="radio"][name="properties[Size]"]',
+                    "wait_option_selector": 'input[type="radio"][name="properties[Size]"]',
+                    "control_strategy": "associated_label",
+                    "custom_size_value": "Custom Size",
+                    "disabled_class_tokens": ["disabled", "unavailable"],
+                }
+            ]
+        },
+    }
+    if timeout_ms is not None:
+        product["variant_selection_timeout_ms"] = timeout_ms
+    return {"base_url": "https://synthetic.test", "pages": {"product": product}}
+
+
+def _markup(*, colors: list[str], sizes: list[str], behavior: str) -> str:
+    color_html = "".join(
+        f'<label for="c-{value}">{value}</label>'
+        f'<input hidden id="c-{value}" type="radio" name="properties[Color]" value="{value}">'
+        for value in colors
+    )
+    size_html = "".join(
+        f'<label for="s-{value}">{value}</label>'
+        f'<input hidden id="s-{value}" type="radio" name="properties[Size]" value="{value}">'
+        for value in sizes
+    )
+    return f"""
+    <form id="purchase">
+      <h1 id="title">Synthetic Dress</h1>
+      <span id="price">$10.00</span>
+      <div id="colors">{color_html}</div>
+      <div id="sizes">{size_html}</div>
+      <button id="atc" type="button" disabled>Add To Cart</button>
+    </form>
+    <script>
+      window.atcClicks = 0;
+      window.behavior = {behavior!r};
+      const atc = document.querySelector('#atc');
+      const colors = [...document.querySelectorAll('#colors input')];
+      const sizes = [...document.querySelectorAll('#sizes input')];
+      const colorValue = () => (colors.find(c => c.checked) || {{}}).value || '';
+      const sizeValue = () => (sizes.find(s => s.checked) || {{}}).value || '';
+      atc.addEventListener('click', () => {{ window.atcClicks += 1; }});
+      function sync() {{
+        const c = colorValue();
+        const s = sizeValue();
+        const redOut = window.behavior === 'first_color_out';
+        const blockS = window.behavior === 'first_size_blocked';
+        sizes.forEach(i => {{
+          i.disabled = (redOut && c === 'Red');
+        }});
+        let enabled = !!s && !(redOut && c === 'Red');
+        if (blockS && s === 'S') enabled = false;
+        atc.disabled = !enabled;
+      }}
+      colors.forEach(i => i.addEventListener('change', () => {{
+        sizes.forEach(s => {{ s.checked = false; }});
+        sync();
+      }}));
+      sizes.forEach(i => i.addEventListener('change', sync));
+    </script>
+    """
+
+
+def test_selects_later_color_when_first_color_has_no_sizes(page):
+    page.set_content(_markup(colors=["Red", "Blue"], sizes=["S", "M"], behavior="first_color_out"))
+    product = ProductPage(page, _config(), "desktop")
+
+    color, size = product.select_purchasable_variant()
+
+    assert (color, size) == ("Blue", "S")
+    assert page.evaluate("window.atcClicks") == 0
+    report = product.last_variant_selection_report
+    assert report["status"] == "SELECTED"
+    assert report["colors_considered"] >= 2
+    assert report["selected"]["color"] == "Blue"
+    assert report["selected"]["size"] == "S"
+
+
+def test_skips_first_size_that_fails_post_selection_readiness(page):
+    page.set_content(_markup(colors=["Blue"], sizes=["S", "M"], behavior="first_size_blocked"))
+    product = ProductPage(page, _config(), "desktop")
+
+    color, size = product.select_purchasable_variant()
+
+    assert (color, size) == ("Blue", "M")
+    assert page.evaluate("window.atcClicks") == 0
+    report = product.last_variant_selection_report
+    failed = next(
+        item for item in report["attempts"]
+        if item.get("size_index") == 1
+    )
+    assert "atc_enabled" in failed["failing_conditions"]
+
+
+def test_all_combinations_unavailable_raise_flow_data_category_and_respect_budget(page):
+    page.set_content(_markup(colors=["Blue"], sizes=["S"], behavior="first_size_blocked"))
+    product = ProductPage(page, _config(timeout_ms=250), "desktop")
+    flow = ShoppingFlow(page, _config(timeout_ms=250), "desktop")
+    flow.state["prod"] = product
+
+    started = time.monotonic()
+    with pytest.raises(FlowError) as error:
+        flow.select_purchasable_variant()
+
+    assert error.value.category == "NO_PURCHASABLE_VARIANT"
+    assert failure_layer_for(error.value.category) == "DATA"
+    # Option-control clicks have their own bounded convergence waits; the
+    # shared budget prevents further combinations after it expires.
+    assert time.monotonic() - started < 4.0
+    assert page.evaluate("window.atcClicks") == 0
+    assert product.last_variant_selection_report["status"] == "NO_PURCHASABLE_VARIANT"
+
+
+def test_select_purchasable_variant_raises_typed_error_when_no_combinations(page):
+    page.set_content(_markup(colors=["Blue"], sizes=["S"], behavior="first_size_blocked"))
+    product = ProductPage(page, _config(timeout_ms=200), "desktop")
+
+    with pytest.raises(NoPurchasableVariantError) as error:
+        product.select_purchasable_variant(timeout_ms=200)
+
+    assert error.value.diagnostics["status"] == "NO_PURCHASABLE_VARIANT"
+    assert error.value.diagnostics["budget_ms"] == 200
+
+
+def _model_markup(*, color_inputs: str, size_inputs: str, extra: str = "") -> str:
+    return f"""
+    <form id="purchase">
+      <h1 id="title">Synthetic Dress</h1>
+      <span id="price">$10</span>
+      <div id="colors">{color_inputs}</div>
+      <div id="sizes">{size_inputs}</div>
+      {extra}
+      <button id="atc" type="button">Add</button>
+    </form>
+    """
+
+
+def _model_product(page, markup: str, *, profile_selector: str = "#colors") -> ProductPage:
+    config = {
+        "base_url": "https://synthetic.test",
+        "pages": {
+            "product": {
+                "selectors": {
+                    "purchase_area": {"by": "css", "value": "#purchase"},
+                    "title": {"by": "css", "value": "#title"},
+                    "price": {"by": "css", "value": "#price"},
+                    "color": {"by": "css", "value": "#colors"},
+                    "add_to_cart": {"by": "css", "value": "#atc"},
+                },
+                "size_resolver": {
+                    "models": [
+                        {
+                            "id": "SYNTHETIC_SIZE",
+                            "group_selector": "#sizes",
+                            "option_selector": 'input[type="radio"]',
+                            "wait_option_selector": 'input[type="radio"]',
+                            "control_strategy": "associated_label",
+                        }
+                    ]
+                },
+            }
+        },
+    }
+    profile = {
+        "color_selector": profile_selector,
+        "color_option_selector": 'input[type="radio"]',
+        "color_control_strategy": "associated_label",
+    }
+    page.set_content(markup)
+    return ProductPage(page, config, "desktop", option_profile=profile)
+
+
+def test_option_model_classifier_distinguishes_p1_p2_and_p3(page):
+    p1 = _model_product(
+        page,
+        _model_markup(
+            color_inputs='<input type="radio" name="Color" value="Black" checked>',
+            size_inputs='<input type="radio" name="properties[Size]" value="S" checked>',
+        ),
+    )
+    assert p1.probe_option_model()["detected"] == "color_variant_size_plugin"
+    assert p1.verify_option_model("color_variant_size_plugin")["status"] == "MATCH"
+    assert p1.verify_option_model("color_size_variant")["status"] == "MISMATCH"
+
+    p2 = _model_product(
+        page,
+        _model_markup(
+            color_inputs='<input type="radio" name="properties[Color]" value="Fabric" checked>',
+            size_inputs='<input type="radio" name="properties[Size]" value="S" checked>',
+            # Native single-value Color placeholder outside the active picker
+            # must not turn plugin Color+Size into P1.
+            extra='<div id="native-placeholder"><input type="radio" name="Color" value="Pink" checked></div>',
+        ),
+    )
+    assert p2.probe_option_model()["detected"] == "color_size_plugin"
+    assert p2.verify_option_model("color_size_plugin")["status"] == "MATCH"
+    assert p2.verify_option_model("color_variant_size_plugin")["status"] == "MISMATCH"
+
+    p3 = _model_product(
+        page,
+        _model_markup(
+            color_inputs='<input type="radio" name="color" value="Black" checked>',
+            size_inputs='<input type="radio" name="size" value="S" checked>',
+        ),
+    )
+    assert p3.probe_option_model()["detected"] == "color_size_variant"
+    assert p3.verify_option_model("color_size_variant")["status"] == "MATCH"
+
+
+def test_option_model_classifier_marks_grouped_color_picker_as_variant(page):
+    page.set_content(_model_markup(
+        color_inputs='<div class="grouped-variant-color-picker"></div>',
+        size_inputs='<input type="radio" name="properties[Size]" value="S" checked>',
+    ))
+    config = {
+        "base_url": "https://synthetic.test",
+        "pages": {
+            "product": {
+                "selectors": {
+                    "purchase_area": {"by": "css", "value": "#purchase"},
+                    "title": {"by": "css", "value": "#title"},
+                    "price": {"by": "css", "value": "#price"},
+                    "color": {"by": "css", "value": "#colors"},
+                    "add_to_cart": {"by": "css", "value": "#atc"},
+                },
+                "size_resolver": {
+                    "models": [
+                        {
+                            "id": "SYNTHETIC_SIZE",
+                            "group_selector": "#sizes",
+                            "option_selector": 'input[type="radio"]',
+                            "wait_option_selector": 'input[type="radio"]',
+                            "control_strategy": "associated_label",
+                        }
+                    ]
+                },
+            }
+        },
+    }
+    product = ProductPage(page, config, "desktop")
+    result = product.probe_option_model()
+    assert result["color_axis"] == "variant"
+    assert result["detected"] == "color_variant_size_plugin"
+
+
+def test_option_model_classifier_returns_unconfirmed_for_unknown_or_mixed(page):
+    mixed = _model_product(
+        page,
+        _model_markup(
+            color_inputs='<input type="radio" name="Color" value="Black" checked>',
+            size_inputs='<input type="radio" name="custom_size_field" value="S" checked>',
+        ),
+    )
+    detected = mixed.probe_option_model()
+    assert detected["confidence"] == "LOW"
+    assert mixed.verify_option_model("color_variant_size_plugin")["status"] == "UNCONFIRMED"

@@ -22,6 +22,11 @@ REDIRECTS = {301, 302, 303, 307, 308}
 SIGNATURE_NAMES = {"signature", "signature-input", "signature-agent"}
 PASSIVE_RESOURCES = {"script", "stylesheet", "image", "font", "media", "manifest", "texttrack"}
 PASSIVE_PATH_PREFIXES = ("/cdn/",)
+TRANSPORT_EXPERIMENT_STATIC_CACHE_V1 = "static-cache-v1"
+SUPPORTED_TRANSPORT_EXPERIMENTS = frozenset({TRANSPORT_EXPERIMENT_STATIC_CACHE_V1})
+STATIC_CACHE_RESOURCE_TYPES = frozenset({
+    "script", "stylesheet", "image", "font", "media", "manifest", "texttrack",
+})
 # Signed first-party transport uses route.fetch, so its timeout must cover the
 # page's own navigation budget. Storefront documents can be slower than
 # subresources behind an edge; subresources keep the shorter bound.
@@ -294,6 +299,9 @@ class RequestBoundary:
         self.events = []
         self.bridge_events = []
         self.transport_errors = []
+        self.transport_experiment = None
+        self.signed_static_fetch_count = 0
+        self.signed_static_continue_count = 0
         self.closing_cancellation_count = 0
         self.closing_passive_read_cancellation_count = 0
         self.read_transport_cancellation_count = 0
@@ -386,6 +394,9 @@ class RequestBoundary:
                 "events": [dict(event) for event in self.events],
                 "bridge_events": [dict(event) for event in self.bridge_events],
                 "transport_errors": [dict(event) for event in self.transport_errors],
+                "transport_experiment": self.transport_experiment,
+                "signed_static_fetch_count": self.signed_static_fetch_count,
+                "signed_static_continue_count": self.signed_static_continue_count,
                 "closing_cancellation_count": self.closing_cancellation_count,
                 "closing_passive_read_cancellation_count": self.closing_passive_read_cancellation_count,
                 "read_transport_cancellation_count": self.read_transport_cancellation_count,
@@ -540,6 +551,17 @@ class RequestBoundary:
             "phase": phase,
         })
 
+    @staticmethod
+    def _is_signed_static_cache_request(request, method: str) -> bool:
+        if method not in {"GET", "HEAD"}:
+            return False
+        try:
+            if request.is_navigation_request():
+                return False
+            return str(request.resource_type or "").lower() in STATIC_CACHE_RESOURCE_TYPES
+        except Exception:
+            return False
+
     def _handle_route(self, route):
         request = route.request
         policy = self.access_policy
@@ -549,7 +571,8 @@ class RequestBoundary:
         clean = {k: v for k, v in request.headers.items() if k.lower() not in SIGNATURE_NAMES}
         if policy is not None:
             policy.stats["injected" if signed else "untouched"] += 1
-        if not signed and request.method.upper() not in MUTATION_METHODS:
+        method = request.method.upper()
+        if not signed and method not in MUTATION_METHODS:
             route.continue_(headers=clean)
             self.settled.add(request)
             return
@@ -558,6 +581,17 @@ class RequestBoundary:
         cleared = {name: "" for name in SIGNATURE_NAMES
                    if any(key.lower() == name for key in request.headers)}
         headers = {**cleared, **clean, **(policy.request_headers(request.url) if signed else {})}
+        static_cache_candidate = signed and self._is_signed_static_cache_request(request, method)
+        if (
+            static_cache_candidate
+            and self.transport_experiment == TRANSPORT_EXPERIMENT_STATIC_CACHE_V1
+        ):
+            self.signed_static_continue_count += 1
+            route.continue_(headers=headers)
+            self.settled.add(request)
+            return
+        if static_cache_candidate:
+            self.signed_static_fetch_count += 1
         response = None
         transport_phase = "FETCH"
         try:
@@ -818,6 +852,18 @@ def ensure_request_boundary(context):
     if not isinstance(boundary, RequestBoundary):
         boundary = RequestBoundary(context)
         context._shopify_request_boundary = boundary
+    return boundary
+
+
+def configure_transport_experiment(context, experiment):
+    """Enable one named transport experiment on an existing boundary."""
+    name = str(experiment or "").strip()
+    if not name:
+        return None
+    if name not in SUPPORTED_TRANSPORT_EXPERIMENTS:
+        raise ValueError(f"unsupported transport experiment: {name}")
+    boundary = ensure_request_boundary(context)
+    boundary.transport_experiment = name
     return boundary
 
 

@@ -11,6 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from copy import deepcopy
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -215,6 +216,91 @@ def validate_metadata_contract() -> bool:
     return ok
 
 
+def validate_time_window_metrics() -> bool:
+    """Verify commit-independent window metrics and failure_layer record fields."""
+    ok = True
+    results = deepcopy(_metadata_results())
+    results["overall_status"] = "FAIL"
+    results["viewports"][0]["cases"] = [
+        {
+            "case_id": "WSMOKE-CART-03",
+            "status": "FAIL",
+            "failure_classification": "PURCHASE_AREA_FAILURE",
+            "failure_layer": "ACCESS",
+        },
+        {
+            "case_id": "WSMOKE-CHECKOUT-01",
+            "status": "BLOCKED",
+            "failure_classification": "CART_DRAWER_NOT_OPENED",
+        },
+    ]
+    record = build_stability_record(
+        results,
+        PROJECT_ROOT
+        / "artifacts"
+        / "website-smoke-v1"
+        / "mondressy"
+        / "window-contract"
+        / "results.json",
+        requested_viewport="both",
+        environ={
+            "GIT_COMMIT_SHA": "abc123",
+            "STABILITY_SCHEMA_GATE": "PASS",
+            "STABILITY_SECRET_GATE": "PASS",
+        },
+    )
+    failures = {entry["case_id"]: entry for entry in record["failure_cases"]}
+    ok = check(
+        failures["WSMOKE-CART-03"]["failure_layer"] == "ACCESS"
+        and failures["WSMOKE-CHECKOUT-01"]["failure_layer"] == "UNKNOWN",
+        "Window A: failure_layer copied with UNKNOWN fallback",
+    ) and ok
+
+    flaky = [
+        _record(index, f"commit-{index}", cart_failure=index in (1, 5))
+        for index in range(1, 11)
+    ]
+    summary = summarize_records(flaky, last=10, site="mondressy")
+    week = summary["time_windows"]["7d"]
+    month = summary["time_windows"]["30d"]
+    cart = week["case_rates"]["desktop/WSMOKE-CART-03"]
+    ok = check(
+        week["eligible_runs"] == 10
+        and month["eligible_runs"] == 10
+        and week["distinct_commits"] == 10
+        and month["distinct_commits"] == 10,
+        "Window B: metrics span commits instead of resetting at baseline",
+        f"runs={week['eligible_runs']} commits={week['distinct_commits']}",
+    ) and ok
+    ok = check(
+        cart["runs"] == 10
+        and cart["pass"] == 8
+        and cart["fail"] == 2
+        and cart["failure_rate"] == 0.2
+        and cart["flake_rate"] == 0.2,
+        "Window C: per-case failure/flake rate over independent window",
+        f"runs={cart['runs']} pass={cart['pass']} fail={cart['fail']}",
+    ) and ok
+    ok = check(
+        week["failure_layers"] == {"UNKNOWN": 2},
+        "Window D: legacy records without layer surface as UNKNOWN",
+        str(week["failure_layers"]),
+    ) and ok
+    ok = check(
+        week["incident_count"] == 2
+        and week["recovered_incidents"] == 2
+        and week["open_incidents"] == 0
+        and week["mttd_seconds"] == 30.0
+        and week["mttr_seconds"] == 60.0,
+        "Window E: MTTD/MTTR incident metrics",
+        (
+            f"incidents={week['incident_count']} "
+            f"mttd={week['mttd_seconds']} mttr={week['mttr_seconds']}"
+        ),
+    ) and ok
+    return ok
+
+
 def validate_record_shape(record: dict) -> bool:
     required = {
         "schema_version", "suite", "site", "run_id", "eligible", "build_number", "commit_sha",
@@ -238,6 +324,8 @@ def main() -> int:
     print()
 
     ok_all = validate_metadata_contract() and ok_all
+    print()
+    ok_all = validate_time_window_metrics() and ok_all
     print()
 
     stable_records = [_record(index) for index in range(1, 11)]

@@ -19,6 +19,38 @@ URL_PREFIX = "@url:`"
 SITE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
+class UniqueKeySafeLoader(yaml.SafeLoader):
+    """SafeLoader that rejects duplicate mapping keys instead of last-wins."""
+
+    def construct_mapping(self, node, deep=False):
+        if isinstance(node, yaml.MappingNode):
+            seen = set()
+            for key_node, _ in node.value:
+                # YAML merge keys may be overridden by explicit keys; only
+                # reject duplicate keys that the document explicitly declares.
+                if getattr(key_node, "tag", None) == "tag:yaml.org,2002:merge":
+                    continue
+                key = self.construct_object(key_node, deep=deep)
+                try:
+                    duplicate = key in seen
+                except TypeError:
+                    raise yaml.constructor.ConstructorError(
+                        "while constructing a mapping",
+                        node.start_mark,
+                        "found unhashable key",
+                        key_node.start_mark,
+                    ) from None
+                if duplicate:
+                    raise yaml.constructor.ConstructorError(
+                        "while constructing a mapping",
+                        node.start_mark,
+                        f"found duplicate key {key!r}",
+                        key_node.start_mark,
+                    )
+                seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
 def resolve_config_value(raw: Any, field: str = "value") -> str:
     """解析 ``@url:`...` `` 包装，返回实际配置值。"""
 
@@ -53,7 +85,7 @@ def load_yaml_mapping(path: Path, kind: str) -> dict:
         raise CliConfigError(f"{kind} not found", category=f"{kind.upper()}_NOT_FOUND")
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            data = yaml.safe_load(fh) or {}
+            data = yaml.load(fh, Loader=UniqueKeySafeLoader) or {}
     except yaml.YAMLError as exc:
         raise CliConfigError(f"invalid YAML in {kind}", category="YAML_PARSE_ERROR") from exc
     except (OSError, UnicodeError) as exc:

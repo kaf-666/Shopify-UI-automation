@@ -110,7 +110,11 @@ redirects are handled by the boundary described above. Proxy defaults to off;
 optional settings are `SHOPIFY_PROXY_SERVER`, `SHOPIFY_PROXY_USERNAME`,
 `SHOPIFY_PROXY_PASSWORD`, and `SHOPIFY_PROXY_ENABLED`. Keep values external.
 Profiles declare suite capabilities, navigation and supported product options;
-validation rejects unsupported configurations before creating a browser. An
+validation rejects unsupported configurations before creating a browser.
+YAML duplicate keys are rejected at load time instead of silently taking the
+last value. Full requires 2–3 `pages.product.full_samples` entries with
+unique URLs, unique slots and an `option_model` from the supported set
+(`color_variant_size_plugin`, `color_size_plugin`, `color_size_variant`). An
 optional `pages.home.selectors.blocking_overlay_dismiss` names a first-visit
 marketing overlay's real close control; the runtime installs one page-level
 handler so a later search, navigation or ATC gesture dismisses it first.
@@ -148,8 +152,20 @@ The option model is defined by the product data, not the widget:
 is a line-item property, and `*_size_variant` means Size is a Shopify variant.
 The same model may be rendered by different controls. Use two samples when a
 site does not have all three option models; do not pad a missing model with a
-duplicate product. Readonly keeps the original single
+duplicate product. Full samples may add an optional `candidates` list
+(`[{url, option_profile?}]` or URL strings, max 3, globally unique URLs) for
+primary + candidate-pool fallback. A candidate inherits its slot's
+`option_model`; runtime health prechecks verify landing/purchase-area readiness,
+form-field option model, and a purchasable variant before accepting it. Health
+fallbacks are explicit in case detail and runtime metadata; ACCESS/TRANSPORT
+failures never fall back. Readonly keeps the original single
 `pages.product.direct_urls` sample and is intentionally not expanded.
+
+Full purchase selections use `select_purchasable_variant()` for Direct, Search
+and Browse paths: it enumerates available colors and normal sizes, probes
+post-selection readiness with a bounded per-combination window, returns the
+first purchasable pair, and reports `NO_PURCHASABLE_VARIANT` (DATA layer) when
+all combinations fail. It never clicks Add To Cart.
 
 Full checks the displayed PDP price against the backend cart pre-discount unit
 price, then checks the discounted cart unit/subtotal against checkout, and adds
@@ -174,6 +190,22 @@ Shirees/Nafori/Monlaura/Gracins Full CI enable it; Mondressy Full does not. Sani
 bodies, cookies, query values or checkout tokens. It does not change requests or
 observe separate APIRequestContext traffic. Offline validation:
 `python scripts/validate_traffic_inventory.py`.
+
+Opt-in transport/reduction experiments require `--traffic-inventory`:
+`--transport-experiment static-cache-v1` keeps `route.fetch` for documents,
+XHR/fetch and writes while letting signed static subresources continue through
+the browser path; `--traffic-reduction telemetry-v1` enables the static
+abort-only telemetry rules. Note that Playwright route interception and the
+mutation guards globally disable browser HTTP cache, so the static transport
+experiment must be judged by the A/B counters/traffic artifacts before wider
+rollout; if repeated static traffic does not fall as expected, a boundary-level
+static response cache is the next iteration. Compare a baseline and candidate run with
+`python scripts/compare_traffic_ab.py --baseline <run_dir> --candidate <run_dir>
+--output <comparison.json>` (it reads only sanitized aggregate artifacts and can
+fail on case regressions). For staged Jenkins rollout, set
+`CI_TRANSPORT_EXPERIMENT=static-cache-v1` and/or
+`CI_TRAFFIC_REDUCTION=telemetry-v1` on the selected Full job environment; pass
+`CI_TRAFFIC_REDUCTION` only after its A/B comparison is accepted.
 
 Product size models, shared readiness phases, the single 15-second budget and
 bounded diagnostics are documented in [purchase readiness](docs/purchase-readiness.md).
@@ -289,6 +321,12 @@ remains a separate manual legacy pilot and is not part of formal coverage.
 The ten thin entries load `ci/smoke_pipeline.groovy` and delegate fixed steps to
 `scripts/run_smoke_ci.py`: checkout → environment/dependencies → prepare → browsers
 → static → runtime contract → signed access → smoke → secret → schema → publication.
+The adapter reuses `.venv` and installed Playwright browsers across builds on
+the same workspace/agent using `.ci-cache/` markers checked by
+`scripts/ci_cache.py` (keyed by lockfile/Python/Playwright/platform); cache
+misses or any probe failure fall back to the original install commands. No new
+Jenkins plugin, agent label, node configuration or schedule change is required.
+See [CI cache and rollout acceptance](docs/smoke-ci.md#repository-local-ci-cache).
 Smoke failure is preserved while gates and post actions continue. Unix/Windows
 use the same Python argv protocol. See [CI ownership and rollback](docs/smoke-ci.md).
 
@@ -317,7 +355,12 @@ business FAIL. Readonly and single-viewport runs do not. Per-build archives are
 authoritative; `artifacts/website-smoke-v1/<site>/stability-history.jsonl` is an
 ignored workspace cache updated only after archive acknowledgement (idempotent).
 History remains separate from current summaries and isolated by site/suite/commit
-baseline. Missing cache is not a current-run failure.
+baseline. Missing cache is not a current-run failure. `summarize_stability.py`
+also reports commit-independent 7-day/30-day windows (default anchor: newest
+eligible record, override with `--as-of`): per-case failure and intermittent
+`flake_rate` ratios, `failure_layer` distribution (records created before the
+field existed count as `UNKNOWN`), and incident proxy MTTD (first failing run
+start→result) / MTTR (first failing result→next passing result).
 `record_stability.py` requires an explicit results path; Jenkins invocations also
 require the matching run context. Legacy jobs without a run context must migrate.
 

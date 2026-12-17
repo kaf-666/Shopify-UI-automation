@@ -54,16 +54,45 @@ def pythonCommand(String arguments, boolean status = false) {
     return bat(returnStatus: status, script: "@.venv\\Scripts\\python.exe ${arguments}")
 }
 
+def systemPythonCommand(String arguments, boolean status = false) {
+    // Same fixed-argv boundary for the pre-venv cache helper.
+    if (isUnix()) {
+        return sh(returnStatus: status, script: '"$SYSTEM_PYTHON" ' + arguments)
+    }
+    return bat(returnStatus: status, script: '@python ' + arguments)
+}
+
 def installDependencies() {
     env.CI_LAST_STEP = 'dependencies'
+    int cacheStatus = systemPythonCommand('scripts/ci_cache.py deps-check', true)
+    if (cacheStatus == 0) {
+        echo 'Dependency cache: HIT'
+        return
+    }
+    echo 'Dependency cache: MISS'
     if (isUnix()) { sh '"$SYSTEM_PYTHON" -m venv .venv' }
     else { bat '@python -m venv .venv' }
-    pythonCommand('-m pip install --no-input -r requirements.lock.txt')
+    pythonCommand('-m pip install --no-input --cache-dir .ci-cache/pip -r requirements.lock.txt')
+    pythonCommand('-m pip check')
+    int saveStatus = systemPythonCommand('scripts/ci_cache.py deps-save', true)
+    if (saveStatus != 0) {
+        echo 'WARN: dependency cache marker not saved; next build will reinstall'
+    }
 }
 
 def installBrowsers() {
     env.CI_LAST_STEP = 'browsers'
+    int cacheStatus = pythonCommand('scripts/ci_cache.py browsers-check', true)
+    if (cacheStatus == 0) {
+        echo 'Playwright browser cache: HIT'
+        return
+    }
+    echo 'Playwright browser cache: MISS'
     pythonCommand('-m playwright install chromium webkit')
+    int saveStatus = pythonCommand('scripts/ci_cache.py browsers-save', true)
+    if (saveStatus != 0) {
+        echo 'WARN: browser cache marker not saved; next build will reinstall'
+    }
 }
 
 def invoke(String action) {

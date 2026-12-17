@@ -47,7 +47,7 @@ class Target:
             ("Signature", "SIGNATURE"), ("Signature-Input", "SIGNATURE_INPUT"),
             ("Signature-Agent", "SIGNATURE_AGENT"))}
 
-    def commands(self, step, context=None):
+    def commands(self, step, context=None, *, transport_experiment=None, traffic_reduction=None):
         """Return platform-independent argv; callers cannot supply shell text."""
         selection = ["--site", self.site, "--suite", self.suite]
         if step == "static":
@@ -67,6 +67,22 @@ class Target:
                     "--run-id", context["identity"]["run_id"], "--run-context", context["context_path"]]
             if self.suite == "website_smoke_v1" and self.site in {"shirees", "nafori", "monlaura", "gracins"}:
                 args.append("--traffic-inventory")
+            transport_name = str(transport_experiment or "").strip()
+            reduction_name = str(traffic_reduction or "").strip()
+            if (transport_name or reduction_name) and self.suite != "website_smoke_v1":
+                raise RunContextError("CI_EXPERIMENT_REQUIRES_FULL")
+            if transport_name:
+                if transport_name != "static-cache-v1":
+                    raise RunContextError("CI_TRANSPORT_EXPERIMENT_INVALID")
+                if "--traffic-inventory" not in args:
+                    args.append("--traffic-inventory")
+                args.extend(["--transport-experiment", transport_name])
+            if reduction_name:
+                if reduction_name != "telemetry-v1":
+                    raise RunContextError("CI_TRAFFIC_REDUCTION_INVALID")
+                if "--traffic-inventory" not in args:
+                    args.append("--traffic-inventory")
+                args.extend(["--traffic-reduction", reduction_name])
             return [args]
         if step == "secret":
             return [["scripts/validate_ci_safe_outputs.py", "--run-context", context["context_path"]]]
@@ -122,7 +138,14 @@ def run_step(step, *, workspace=None, environ=None, executor=None):
     if step == "smoke" and context["state"] != "PREPARED":
         raise RunContextError("RUN_ALREADY_CLAIMED")
     executor = executor or execute
-    for args in target.commands(step, context):
+    transport_experiment = str(env.get("CI_TRANSPORT_EXPERIMENT") or "").strip() or None
+    traffic_reduction = str(env.get("CI_TRAFFIC_REDUCTION") or "").strip() or None
+    for args in target.commands(
+        step,
+        context,
+        transport_experiment=transport_experiment,
+        traffic_reduction=traffic_reduction,
+    ):
         code = executor(args, workspace=workspace, environ=env)
         if code:
             return code

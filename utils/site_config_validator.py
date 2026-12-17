@@ -27,6 +27,12 @@ SUPPORTED_SCHEMA_VERSIONS = {CURRENT_SCHEMA_VERSION}
 WEBSITE_SMOKE_READONLY_V1 = "website_smoke_readonly_v1"
 WEBSITE_SMOKE_V1 = "website_smoke_v1"
 KNOWN_SUITES = (WEBSITE_SMOKE_READONLY_V1, WEBSITE_SMOKE_V1)
+SUPPORTED_OPTION_MODELS = frozenset({
+    "color_variant_size_plugin",
+    "color_size_plugin",
+    "color_size_variant",
+})
+MAX_SAMPLE_CANDIDATES = 3
 
 SUPPORTED_NAVIGATION_STRATEGIES = {
     "mega_menu_hover",
@@ -394,13 +400,14 @@ def _validate_readonly_requirements(config: Mapping[str, Any], groups: Mapping[s
 def _validate_full_samples(product: Mapping[str, Any]) -> None:
     raw = product.get("full_samples")
     if raw is None:
-        return
+        _fail("INVALID_SITE_CONFIG", "pages.product.full_samples must contain 2 or 3 samples")
     if not isinstance(raw, (list, tuple)) or not 2 <= len(raw) <= 3:
         _fail("INVALID_SITE_CONFIG", "pages.product.full_samples must contain 2 or 3 samples")
     profiles = product.get("option_profiles") or {}
     if profiles is not None and not isinstance(profiles, Mapping):
         _fail("INVALID_SITE_CONFIG", "pages.product.option_profiles must be a mapping")
     slots: list[int] = []
+    urls: list[str] = []
     for index, item in enumerate(raw):
         if not isinstance(item, Mapping):
             _fail("INVALID_SITE_CONFIG", f"pages.product.full_samples[{index}] must be a mapping")
@@ -410,14 +417,58 @@ def _validate_full_samples(product: Mapping[str, Any]) -> None:
         url = str(item.get("url") or "").strip()
         if not url.startswith(("/", "http://", "https://")):
             _fail("INVALID_SITE_CONFIG", f"pages.product.full_samples[{index}].url is invalid")
-        if not str(item.get("option_model") or "").strip():
+        if url in urls:
+            _fail("INVALID_SITE_CONFIG", "pages.product.full_samples contains duplicate URLs")
+        option_model = str(item.get("option_model") or "").strip()
+        if not option_model:
             _fail("INVALID_SITE_CONFIG", f"pages.product.full_samples[{index}].option_model is required")
+        if option_model not in SUPPORTED_OPTION_MODELS:
+            _fail(
+                "INVALID_SITE_CONFIG",
+                f"pages.product.full_samples[{index}].option_model is unsupported: {option_model}",
+            )
         profile_name = str(item.get("option_profile") or "").strip()
         if profile_name and profile_name not in profiles:
             _fail("INVALID_SITE_CONFIG", f"unknown pages.product.option_profiles entry: {profile_name}")
         if slot in slots:
             _fail("INVALID_SITE_CONFIG", "pages.product.full_samples contains duplicate slots")
         slots.append(slot)
+        urls.append(url)
+        raw_candidates = item.get("candidates")
+        if raw_candidates is None:
+            continue
+        if not isinstance(raw_candidates, (list, tuple)):
+            _fail("INVALID_SITE_CONFIG", f"pages.product.full_samples[{index}].candidates must be a list")
+        if len(raw_candidates) > MAX_SAMPLE_CANDIDATES:
+            _fail(
+                "INVALID_SITE_CONFIG",
+                f"pages.product.full_samples[{index}].candidates exceeds {MAX_SAMPLE_CANDIDATES} entries",
+            )
+        for c_index, candidate in enumerate(raw_candidates):
+            field = f"pages.product.full_samples[{index}].candidates[{c_index}]"
+            if isinstance(candidate, str):
+                candidate_url = candidate.strip()
+                candidate_profile = ""
+                candidate_model = ""
+                candidate_slot = slot
+            elif isinstance(candidate, Mapping):
+                candidate_url = str(candidate.get("url") or "").strip()
+                candidate_profile = str(candidate.get("option_profile") or "").strip()
+                candidate_model = str(candidate.get("option_model") or "").strip()
+                candidate_slot = candidate.get("slot", slot)
+            else:
+                _fail("INVALID_SITE_CONFIG", f"{field} must be a mapping or URL string")
+            if not candidate_url.startswith(("/", "http://", "https://")):
+                _fail("INVALID_SITE_CONFIG", f"{field}.url is invalid")
+            if candidate_url in urls:
+                _fail("INVALID_SITE_CONFIG", "pages.product.full_samples contains duplicate URLs")
+            if type(candidate_slot) is not int or candidate_slot != slot:
+                _fail("INVALID_SITE_CONFIG", f"{field}.slot must match its primary sample")
+            if candidate_model and candidate_model != option_model:
+                _fail("INVALID_SITE_CONFIG", f"{field}.option_model must match its primary sample")
+            if candidate_profile and candidate_profile not in profiles:
+                _fail("INVALID_SITE_CONFIG", f"unknown pages.product.option_profiles entry: {candidate_profile}")
+            urls.append(candidate_url)
 
 
 def _validate_full_requirements(config: Mapping[str, Any], groups: Mapping[str, Mapping[str, Any]]) -> None:
