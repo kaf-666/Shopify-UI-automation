@@ -14,7 +14,7 @@ from typing import Any, Callable, Optional
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from pages.size_readiness_probe import SIZE_READINESS_DOM
+from pages.size_readiness_probe import SIZE_OPTIONS_DOM, SIZE_READINESS_DOM
 
 
 SIZE_MODEL_01 = "SIZE_MODEL_01"
@@ -421,7 +421,8 @@ class SizeOptionResolver:
             control, group.disabled_class_tokens, timeout_ms=timeout_ms
         )
 
-    def _options_for(self, group: SizeGroup) -> list[SizeOption]:
+    def _options_for_legacy(self, group: SizeGroup) -> list[SizeOption]:
+        """Per-RPC option scan used only when the atomic DOM task fails."""
         options = []
         radios = group.locator.locator(group.option_selector)
         custom_marker = self._normalized(group.custom_size_value)
@@ -443,6 +444,72 @@ class SizeOptionResolver:
                     selected=radio.is_checked(),
                     model=group.model,
                     custom_size=self._normalized(normalized_value) == custom_marker,
+                    locator=radio,
+                    control_locator=control,
+                )
+            )
+        return options
+
+    def _options_for(self, group: SizeGroup) -> list[SizeOption]:
+        """Read every option in one DOM task; native disabled checks stay authoritative."""
+        browser = self.page.context.browser
+        try:
+            probe = group.locator.evaluate(
+                SIZE_OPTIONS_DOM,
+                {
+                    "config": group.config,
+                    "webkit": browser is not None
+                    and browser.browser_type.name == "webkit",
+                },
+            )
+        except Exception:
+            return self._options_for_legacy(group)
+        if not isinstance(probe, list):
+            return self._options_for_legacy(group)
+        radios = group.locator.locator(group.option_selector)
+        custom_marker = self._normalized(group.custom_size_value)
+        options = []
+        for item in probe:
+            if not isinstance(item, dict):
+                return self._options_for_legacy(group)
+            try:
+                index = int(item.get("index"))
+            except Exception:
+                continue
+            if index < 0:
+                continue
+            value = str(item.get("value") or "").strip()
+            if not value:
+                continue
+            radio = radios.nth(index)
+            kind = str(item.get("control_kind") or "")
+            control = None
+            if kind == "radio":
+                control = radio
+            elif kind == "label_wrap":
+                control = radio.locator("xpath=ancestor::label[1]").first
+            elif kind == "label_for":
+                radio_id = str(item.get("radio_id") or "").strip()
+                if radio_id:
+                    escaped_id = radio_id.replace("\\", "\\\\").replace('"', '\\"')
+                    control = self.page.locator(
+                        f'label[for="{escaped_id}"]'
+                    ).first
+            available = bool(item.get("available"))
+            if available:
+                try:
+                    if radio.is_disabled(timeout=None):
+                        available = False
+                except Exception:
+                    available = False
+            options.append(
+                SizeOption(
+                    value=value,
+                    display_text=str(item.get("display_text") or value),
+                    available=available,
+                    selected=bool(item.get("selected")),
+                    model=group.model,
+                    custom_size=self._normalized(value) == custom_marker,
                     locator=radio,
                     control_locator=control,
                 )

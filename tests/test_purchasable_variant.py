@@ -157,6 +157,55 @@ def test_all_combinations_unavailable_raise_flow_data_category_and_respect_budge
     assert product.last_variant_selection_report["status"] == "NO_PURCHASABLE_VARIANT"
 
 
+def test_lazy_color_discovery_stops_at_first_purchasable_candidate(page, monkeypatch):
+    colors = [f"Color {index}" for index in range(30)]
+    page.set_content(_markup(colors=colors, sizes=["S"], behavior="none"))
+    original = ProductPage._color_option_control_if_available
+    calls = {"count": 0}
+
+    def counted(self, *args, **kwargs):
+        calls["count"] += 1
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ProductPage, "_color_option_control_if_available", counted)
+    product = ProductPage(page, _config(), "desktop")
+
+    color, size = product.select_purchasable_variant()
+
+    assert (color, size) == ("Color 0", "S")
+    # Discovery and _find_option only probe the first candidate instead of
+    # enumerating all 30 colors twice before selecting the first pair.
+    assert calls["count"] <= 3
+
+
+def test_mobile_readiness_probe_window_allows_async_enablement(page):
+    page.set_content("""
+    <form id="purchase">
+      <h1 id="title">Synthetic Dress</h1>
+      <span id="price">$10.00</span>
+      <div id="colors">
+        <label for="c-blue">Blue</label>
+        <input hidden id="c-blue" type="radio" name="properties[Color]" value="Blue">
+      </div>
+      <div id="sizes">
+        <label for="s-blue">S</label>
+        <input hidden id="s-blue" type="radio" name="properties[Size]" value="S">
+      </div>
+      <button id="atc" type="button" disabled>Add To Cart</button>
+    </form>
+    <script>
+      const atc = document.querySelector('#atc');
+      document.querySelector('#s-blue').addEventListener('change', () => {
+        setTimeout(() => { atc.disabled = false; }, 900);
+      });
+    </script>
+    """)
+    product = ProductPage(page, _config(), "mobile")
+
+    assert product.select_purchasable_variant() == ("Blue", "S")
+    assert product.last_variant_selection_report["status"] == "SELECTED"
+
+
 def test_select_purchasable_variant_raises_typed_error_when_no_combinations(page):
     page.set_content(_markup(colors=["Blue"], sizes=["S"], behavior="first_size_blocked"))
     product = ProductPage(page, _config(timeout_ms=200), "desktop")

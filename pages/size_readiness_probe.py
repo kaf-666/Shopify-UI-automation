@@ -103,3 +103,101 @@ SIZE_READINESS_DOM = r"""(purchases, args) => {
     }
     return {state,candidates:[]};
 }"""
+
+
+SIZE_OPTIONS_DOM = r"""(group, args) => {
+    const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const doc = group.ownerDocument;
+    const visible = el => {
+        if (!el || !el.isConnected) return false;
+        const style = getComputedStyle(el);
+        if (style.display === 'contents') {
+            return Array.from(el.childNodes).some(child => {
+                if (child.nodeType === 1) return visible(child);
+                if (child.nodeType !== 3) return false;
+                const range = doc.createRange(); range.selectNode(child);
+                const rect = range.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            });
+        }
+        if (!args.webkit && el.checkVisibility) {
+            if (!el.checkVisibility()) return false;
+        } else {
+            const details = el.closest('details,summary');
+            if (details !== el && details && details.nodeName === 'DETAILS' && !details.open) return false;
+        }
+        if (style.visibility !== 'visible') return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    };
+    const config = args.config || {};
+    const tokens = (config.disabled_class_tokens || []).map(norm).filter(Boolean);
+    const blocked = (el, list) => {
+        if (!el) return false;
+        const classes = (el.getAttribute('class') || '').toLowerCase().split(/\s+/);
+        return list.some(token => classes.includes(token));
+    };
+    const labels = Array.from(doc.querySelectorAll('label'));
+    const explicitByFor = new Map();
+    for (const label of labels) {
+        const ref = label.htmlFor;
+        if (ref && !explicitByFor.has(ref)) explicitByFor.set(ref, label);
+    }
+    const strategy = norm(config.control_strategy || config.strategy);
+    const radios = Array.from(group.querySelectorAll(config.option_selector));
+    return radios.map((radio, index) => {
+        const rawValue = (radio.getAttribute('value') || '').trim();
+        const radioId = (radio.getAttribute('id') || '').trim();
+        const wrapping = radio.parentElement ? radio.parentElement.closest('label') : null;
+        const explicitLabel = radioId ? (explicitByFor.get(radioId) || null) : null;
+        const assocLabel = wrapping || explicitLabel;
+        let displayText = rawValue;
+        if (!rawValue) {
+            let source = explicitLabel || wrapping;
+            if (!source) {
+                let sibling = radio.nextElementSibling;
+                while (sibling && sibling.tagName !== 'LABEL') sibling = sibling.nextElementSibling;
+                source = sibling;
+            }
+            displayText = source ? String(source.innerText || source.textContent || '').trim() : '';
+        }
+        const value = rawValue || displayText;
+        let control = null;
+        let controlKind = 'none';
+        if (strategy === 'radio' || strategy === 'native') {
+            if (visible(radio)) { control = radio; controlKind = 'radio'; }
+        } else if (strategy === 'associated_label' || strategy === 'label' || strategy === 'label_for') {
+            if (assocLabel && visible(assocLabel)) {
+                control = assocLabel;
+                controlKind = assocLabel === wrapping ? 'label_wrap' : 'label_for';
+            } else if (visible(radio)) {
+                control = radio; controlKind = 'radio';
+            }
+        } else {
+            if (visible(radio)) {
+                control = radio; controlKind = 'radio';
+            } else if (assocLabel && visible(assocLabel)) {
+                control = assocLabel;
+                controlKind = assocLabel === wrapping ? 'label_wrap' : 'label_for';
+            }
+        }
+        let available = false;
+        if (value && control) {
+            const disabled = radio.matches(':disabled') ||
+                norm(radio.getAttribute('aria-disabled')) === 'true' ||
+                blocked(radio, tokens) || blocked(radio.parentElement, tokens) ||
+                norm(control.getAttribute('aria-disabled')) === 'true' ||
+                blocked(control, tokens);
+            available = !disabled;
+        }
+        return {
+            index,
+            value,
+            display_text: displayText || value,
+            selected: !!radio.checked,
+            available,
+            control_kind: control ? controlKind : 'none',
+            radio_id: radioId,
+        };
+    });
+}"""
