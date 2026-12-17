@@ -536,6 +536,61 @@ def test_search_submit_recovers_when_reload_interrupts_input(monkeypatch):
     assert "SEARCH_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
 
 
+def test_validate_input_reopens_after_document_reload_loses_focus(monkeypatch):
+    class FakeInput:
+        def __init__(self, owner):
+            self.owner = owner
+            self.focused = False
+
+        def count(self):
+            return 1
+
+        def is_visible(self):
+            return True
+
+        def is_enabled(self):
+            return True
+
+        def focus(self):
+            if self.owner.identity == 1.0:
+                self.owner.identity = 2.0
+            if self.owner.reopen_calls == 0:
+                self.focused = False
+
+        def evaluate(self, _script):
+            return self.focused
+
+    class ReloadingValidationSearch(SearchPage):
+        def __init__(self):
+            self.viewport = "mobile"
+            self.site_config = {
+                "base_url": "https://mondressy.com",
+                "pages": {"search": {"selectors": {}}},
+            }
+            self.page = SimpleNamespace(wait_for_timeout=lambda _ms: None)
+            self.identity = 1.0
+            self.reopen_calls = 0
+            self.inp = FakeInput(self)
+
+        def document_identity(self):
+            return self.identity
+
+        def input(self):
+            return self.inp
+
+        def _reopen_session(self, **_kwargs):
+            self.reopen_calls += 1
+            self.identity = 3.0
+            self.inp.focused = True
+
+    search = ReloadingValidationSearch()
+    with case_trace() as trace:
+        search.validate_input_usable()
+    assert search.reopen_calls == 1
+    assert search.inp.focused is True
+    assert "SEARCH_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
+
+
 def test_navigation_menu_recovers_once_after_document_reload():
     class ReloadingNavigation(NavigationPage):
         def __init__(self):

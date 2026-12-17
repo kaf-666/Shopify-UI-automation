@@ -604,25 +604,39 @@ class SearchPage(BasePage):
     # ---------------------------------------------------------------- 校验
     def validate_input_usable(self) -> None:
         """校验输入框存在、可见、可用且可聚焦，不满足时抛出 RuntimeError。"""
-        inp = self.input()
-        if not inp.count():
-            raise RuntimeError("Search input not present")
-        if not inp.is_visible():
-            raise RuntimeError("Search input not visible")
-        if not inp.is_enabled():
-            raise RuntimeError("Search input not enabled")
-        # A first-visit marketing overlay can appear after the drawer opens and
-        # steal focus from the search input. Dismiss it through its real control,
-        # then retry focus briefly; the drawer animation can also finish late.
-        for attempt in range(3):
+        identity_before = self.document_identity()
+        for session_attempt in range(2):
             try:
-                self._dismiss_blocking_overlay()
+                inp = self.input()
+                if not inp.count():
+                    raise RuntimeError("Search input not present")
+                if not inp.is_visible():
+                    raise RuntimeError("Search input not visible")
+                if not inp.is_enabled():
+                    raise RuntimeError("Search input not enabled")
+                # A first-visit marketing overlay can appear after the drawer opens and
+                # steal focus from the search input. Dismiss it through its real control,
+                # then retry focus briefly; the drawer animation can also finish late.
+                for _attempt in range(3):
+                    try:
+                        self._dismiss_blocking_overlay()
+                    except Exception:
+                        # The overlay may already be closing or the control may be
+                        # transiently covered; the focus retry remains authoritative.
+                        pass
+                    inp.focus()
+                    if inp.evaluate("el => document.activeElement === el"):
+                        return
+                    self.page.wait_for_timeout(250)
+                raise RuntimeError("Search input not focusable")
             except Exception:
-                # The overlay may already be closing or the control may be
-                # transiently covered; the focus retry remains authoritative.
-                pass
-            inp.focus()
-            if inp.evaluate("el => document.activeElement === el"):
-                return
-            self.page.wait_for_timeout(250)
-        raise RuntimeError("Search input not focusable")
+                identity_after = self.document_identity()
+                if (session_attempt == 0 and identity_before is not None
+                        and identity_after is not None
+                        and identity_after != identity_before):
+                    identity_before = identity_after
+                    with step("search.reopen_session", attempt=1):
+                        self._reopen_session()
+                    mark_recovered("SEARCH_PAGE_RELOAD_RECOVERY")
+                    continue
+                raise
