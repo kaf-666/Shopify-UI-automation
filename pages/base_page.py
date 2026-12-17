@@ -127,6 +127,16 @@ class BasePage:
             return None
         return float(value) if isinstance(value, (int, float)) else None
 
+    def wait_for_document_ready(self, timeout_ms: int = 30_000) -> None:
+        """Wait for a replaced document's scripts/styles to finish loading."""
+        wait = getattr(self.page, "wait_for_load_state", None)
+        if not callable(wait):
+            return
+        try:
+            wait("load", timeout=timeout_ms)
+        except Exception:
+            return
+
     # -------------------------------------------------------------------- 打开
     def open(self, ready_selector: Optional[str] = None) -> None:
         self.open_url(self.page_url(), ready_selector=ready_selector)

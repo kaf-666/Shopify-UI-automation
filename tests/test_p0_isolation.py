@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from flows.shopping_flow import FlowError
+from pages.base_page import BasePage
 from pages.navigation import NavigationPage
 from pages.search_page import SearchPage
 from scripts import run_website_smoke_v1 as cli
@@ -437,6 +438,7 @@ def test_search_session_recovers_when_reload_replaces_document(monkeypatch):
             self.open = False
             self.clicks = 0
             self.reload_on_input = 1
+            self.events = []
 
         def document_identity(self):
             return self.identity
@@ -448,8 +450,12 @@ def test_search_session_recovers_when_reload_replaces_document(monkeypatch):
             return self.open
 
         def _open_entry(self, home):
+            self.events.append("open")
             self.clicks += 1
             self.open = True
+
+        def wait_for_document_ready(self, timeout_ms=30_000):
+            self.events.append("wait")
 
         def wait_open(self, timeout_ms=10_000):
             return None
@@ -467,6 +473,7 @@ def test_search_session_recovers_when_reload_replaces_document(monkeypatch):
         search.ensure_search_session_open(case_id="RSMOKE-SEARCH-01")
     assert search.clicks == 2
     assert search.open is True
+    assert search.events == ["open", "wait", "open"]
     assert trace.recovered is True
     assert "SEARCH_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
 
@@ -493,9 +500,13 @@ def test_search_submit_recovers_when_reload_interrupts_input(monkeypatch):
             self.fill_calls = 0
             self.reopen_calls = 0
             self.filled_query = None
+            self.events = []
 
         def document_identity(self):
             return self.identity
+
+        def wait_for_document_ready(self, timeout_ms=30_000):
+            self.events.append("wait")
 
         def fill_query(self, query):
             self.fill_calls += 1
@@ -506,6 +517,7 @@ def test_search_submit_recovers_when_reload_interrupts_input(monkeypatch):
 
         def _reopen_session(self, **_kwargs):
             self.reopen_calls += 1
+            self.events.append("reopen")
 
         def _wait_submit_ready(self):
             return None
@@ -533,6 +545,7 @@ def test_search_submit_recovers_when_reload_interrupts_input(monkeypatch):
     assert search.reopen_calls == 1
     assert search.fill_calls == 2
     assert search.filled_query == "dress"
+    assert search.events == ["wait", "reopen"]
     assert "SEARCH_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
 
 
@@ -571,15 +584,20 @@ def test_validate_input_reopens_after_document_reload_loses_focus(monkeypatch):
             self.identity = 1.0
             self.reopen_calls = 0
             self.inp = FakeInput(self)
+            self.events = []
 
         def document_identity(self):
             return self.identity
+
+        def wait_for_document_ready(self, timeout_ms=30_000):
+            self.events.append("wait")
 
         def input(self):
             return self.inp
 
         def _reopen_session(self, **_kwargs):
             self.reopen_calls += 1
+            self.events.append("reopen")
             self.identity = 3.0
             self.inp.focused = True
 
@@ -588,6 +606,7 @@ def test_validate_input_reopens_after_document_reload_loses_focus(monkeypatch):
         search.validate_input_usable()
     assert search.reopen_calls == 1
     assert search.inp.focused is True
+    assert search.events == ["wait", "reopen"]
     assert "SEARCH_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
 
 
@@ -597,16 +616,21 @@ def test_navigation_menu_recovers_once_after_document_reload():
             self.identity = 1.0
             self.calls = 0
             self.fail = True
+            self.events = []
             self._strategy = SimpleNamespace(open_menu=self._open)
 
         def document_identity(self):
             return self.identity
+
+        def wait_for_document_ready(self, timeout_ms=30_000):
+            self.events.append("wait")
 
         def strategy(self):
             return self._strategy
 
         def _open(self, _navigation):
             self.calls += 1
+            self.events.append("open")
             if self.calls == 1:
                 self.identity = 2.0
                 raise RuntimeError("drawer closed after page reload")
@@ -615,6 +639,7 @@ def test_navigation_menu_recovers_once_after_document_reload():
     with case_trace() as trace:
         navigation.open_menu()
     assert navigation.calls == 2
+    assert navigation.events == ["open", "wait", "open"]
     assert trace.recovered is True
     assert "NAV_PAGE_RELOAD_RECOVERY" in trace.recovery_reasons
 
@@ -628,6 +653,27 @@ def test_navigation_menu_recovers_once_after_document_reload():
     with pytest.raises(RuntimeError, match="menu failure"):
         stable.open_menu()
     assert len(stable_calls) == 1
+
+
+def test_base_page_wait_for_document_ready_is_bounded():
+    class ReadyPage:
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.calls = []
+
+        def wait_for_load_state(self, state, timeout):
+            self.calls.append((state, timeout))
+            if self.fail:
+                raise TimeoutError("load still pending")
+
+    base = object.__new__(BasePage)
+    base.page = ReadyPage()
+    base.wait_for_document_ready(1234)
+    assert base.page.calls == [("load", 1234)]
+
+    base.page = ReadyPage(fail=True)
+    base.wait_for_document_ready()
+    assert base.page.calls == [("load", 30_000)]
 
 
 def test_step_timeline_is_bounded_and_records_failed_step(monkeypatch):

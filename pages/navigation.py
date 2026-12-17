@@ -505,6 +505,7 @@ class NavigationPage(BasePage):
                         and identity_after is not None
                         and identity_after != identity_before):
                     identity_before = identity_after
+                    self.wait_for_document_ready()
                     continue
                 raise
             if attempt:
