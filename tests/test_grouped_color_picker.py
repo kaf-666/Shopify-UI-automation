@@ -134,6 +134,23 @@ def test_grouped_picker_rejects_a_disabled_choice(page):
         product.select_color("Red")
 
 
+def test_grouped_picker_closes_panel_after_discovery_and_selection(page):
+    page.set_content(_GROUPED_HTML)
+    product = ProductPage(page, _CONFIG, "desktop")
+    panel = page.locator(".grouped-variant-color-picker__panel")
+
+    assert product._grouped_available_colors() == ["As Pic", "Black"]
+    assert not panel.is_visible()
+
+    # Re-selecting the already-selected colour used to return with the panel
+    # still open, intercepting subsequent size clicks on real storefronts.
+    assert product.select_color("As Pic") == "As Pic"
+    assert not panel.is_visible()
+
+    assert product.first_available_color() == "Black"
+    assert not panel.is_visible()
+
+
 def test_grouped_picker_needs_more_than_one_choice_for_browse(page):
     page.set_content(_GROUPED_HTML)
     product = ProductPage(page, _CONFIG, "desktop")

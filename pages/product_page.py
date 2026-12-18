@@ -453,6 +453,40 @@ class ProductPage(BasePage):
                 continue
             raise RuntimeError("grouped color picker did not open")
 
+    def _close_grouped_color_picker(self, timeout_ms: int = 5_000) -> None:
+        """Close the grouped picker after reading or selecting a colour.
+
+        The open panel can overlay the size options; leaving it open makes the
+        next real size click fail actionability checks even though the colour
+        state is already correct.
+        """
+        if not self._grouped_panel_visible():
+            return
+        deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+        for _attempt in range(2):
+            try:
+                toggle = self._grouped_color_toggle()
+                if toggle.count():
+                    remaining_ms = int(max(0.0, deadline - time.monotonic()) * 1000)
+                    try:
+                        toggle.click(timeout=min(2_000, max(1, remaining_ms)))
+                    except PlaywrightTimeoutError:
+                        toggle.focus()
+                        self.page.keyboard.press("Enter")
+            except Exception:
+                pass
+            if not self._grouped_panel_visible():
+                return
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception:
+                pass
+            if not self._grouped_panel_visible():
+                return
+            if time.monotonic() >= deadline:
+                break
+            self.page.wait_for_timeout(100)
+
     def _grouped_choice_snapshot(self) -> list[dict]:
         """Read every grouped choice atomically from the live DOM."""
         try:
@@ -474,88 +508,94 @@ class ProductPage(BasePage):
             return display.inner_text().strip() or None
         return None
 
-    def _grouped_first_available_color(self) -> str:
+    def _grouped_first_available_color(self, *, close: bool = True) -> str:
         self._open_grouped_color_picker()
+        try:
+            def first_available(items: list[dict]) -> Optional[str]:
+                for item in items:
+                    if item.get("selected") or item.get("disabled"):
+                        continue
+                    if not item.get("visible"):
+                        continue
+                    value = str(item.get("value") or "")
+                    if value:
+                        return value
+                return None
 
-        def first_available(items: list[dict]) -> Optional[str]:
-            for item in items:
-                if item.get("selected") or item.get("disabled"):
-                    continue
-                if not item.get("visible"):
-                    continue
-                value = str(item.get("value") or "")
-                if value:
-                    return value
-            return None
-
-        value = first_available(self._grouped_choice_snapshot())
-        if value:
-            return value
-        tabs = self._grouped_color_group_tabs()
-        for i in range(tabs.count()):
-            tab = tabs.nth(i)
-            try:
-                if not tab.is_visible():
-                    continue
-                tab.click()
-            except Exception:
-                continue
             value = first_available(self._grouped_choice_snapshot())
             if value:
                 return value
-        selected = self._grouped_selected_value()
-        if selected:
-            return selected
-        raise RuntimeError("No available grouped color option to select")
+            tabs = self._grouped_color_group_tabs()
+            for i in range(tabs.count()):
+                tab = tabs.nth(i)
+                try:
+                    if not tab.is_visible():
+                        continue
+                    tab.click()
+                except Exception:
+                    continue
+                value = first_available(self._grouped_choice_snapshot())
+                if value:
+                    return value
+            selected = self._grouped_selected_value()
+            if selected:
+                return selected
+            raise RuntimeError("No available grouped color option to select")
+        finally:
+            if close:
+                self._close_grouped_color_picker()
 
     def _select_grouped_color(self, value: Optional[str] = None) -> str:
         self._open_grouped_color_picker()
-        if value is None:
-            value = self._grouped_first_available_color()
-        target = self._normalized(value)
-
-        def find_item() -> Optional[dict]:
-            items = self._grouped_choice_snapshot()
-            for item in items:
-                if self._normalized(item.get("value")) == target:
-                    return item
-            for item in items:
-                if self._normalized(item.get("name")) == target:
-                    return item
-            return None
-
-        item = find_item()
-        if item is None:
-            raise RuntimeError(f"Color option not found: {value}")
-        if not item.get("visible"):
-            key = str(item.get("group") or "")
-            if key:
-                tab = self.color_group().locator(
-                    f'[data-grouped-variant-color-group="{key}"]'
-                ).first
-                if tab.count() and tab.is_visible():
-                    tab.click()
-                item = find_item() or item
-        if item.get("selected"):
-            return value
-        if item.get("disabled"):
-            raise RuntimeError(f"Color option is not available: {value}")
-        index = int(item.get("index", -1))
-        if index < 0:
-            raise RuntimeError(f"Color option not found: {value}")
-        choices = self.color_options()
         try:
-            choices.nth(index).click(timeout=2_000)
-        except PlaywrightTimeoutError:
-            choices.nth(index).focus()
-            self.page.keyboard.press("Enter")
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            selected = self._grouped_selected_value()
-            if self._normalized(selected) == target:
+            if value is None:
+                value = self._grouped_first_available_color(close=False)
+            target = self._normalized(value)
+
+            def find_item() -> Optional[dict]:
+                items = self._grouped_choice_snapshot()
+                for item in items:
+                    if self._normalized(item.get("value")) == target:
+                        return item
+                for item in items:
+                    if self._normalized(item.get("name")) == target:
+                        return item
+                return None
+
+            item = find_item()
+            if item is None:
+                raise RuntimeError(f"Color option not found: {value}")
+            if not item.get("visible"):
+                key = str(item.get("group") or "")
+                if key:
+                    tab = self.color_group().locator(
+                        f'[data-grouped-variant-color-group="{key}"]'
+                    ).first
+                    if tab.count() and tab.is_visible():
+                        tab.click()
+                    item = find_item() or item
+            if item.get("selected"):
                 return value
-            self.page.wait_for_timeout(100)
-        raise RuntimeError(f"Color selection did not take effect: {value}")
+            if item.get("disabled"):
+                raise RuntimeError(f"Color option is not available: {value}")
+            index = int(item.get("index", -1))
+            if index < 0:
+                raise RuntimeError(f"Color option not found: {value}")
+            choices = self.color_options()
+            try:
+                choices.nth(index).click(timeout=2_000)
+            except PlaywrightTimeoutError:
+                choices.nth(index).focus()
+                self.page.keyboard.press("Enter")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                selected = self._grouped_selected_value()
+                if self._normalized(selected) == target:
+                    return value
+                self.page.wait_for_timeout(100)
+            raise RuntimeError(f"Color selection did not take effect: {value}")
+        finally:
+            self._close_grouped_color_picker()
 
     def _theme_readiness_snapshot(self, timeout_ms: Optional[int] = None) -> dict:
         """Observe the configured theme's instance for the current form.
@@ -1727,6 +1767,8 @@ class ProductPage(BasePage):
             snapshot = self._grouped_choice_snapshot()
         except Exception:
             snapshot = []
+        finally:
+            self._close_grouped_color_picker()
         values: list[str] = []
         selected_value = ""
         for item in snapshot:
