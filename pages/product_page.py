@@ -386,26 +386,33 @@ class ProductPage(BasePage):
         except Exception:
             return False
 
-    def _wait_grouped_color_initialized(self, timeout_ms: int = 5_000) -> None:
+    def _wait_grouped_color_initialized(self, timeout_ms: int = 10_000) -> None:
         """Wait for the theme to bind the picker before dispatching clicks.
 
-        The storefront marks the root with ``data-initialized="true"``.
-        Some themes do not publish the flag; give those a short grace window
-        instead of assuming they need the full timeout.
+        The storefront marks the root with ``data-initialized="true"`` once
+        its JS handler is bound.  On slow mobile hydration that flag can be
+        absent for several seconds; clicking before then is silently lost.
+        Some themes never publish the flag; give those a short grace window
+        instead of waiting for the full timeout.
         """
         root = self.color_group()
         try:
             if not root.count():
                 return
             initialized = root.get_attribute("data-initialized")
+            if str(initialized).lower() == "true":
+                return
+            # The Shirees grouped picker root carries this data attribute and
+            # adds data-initialized="true" once its click handler is ready.
+            publishes_flag = initialized is not None or (
+                root.get_attribute("data-grouped-variant-color-picker") is not None
+            )
         except Exception:
             return
-        if initialized is None:
+        if not publishes_flag:
             self.page.wait_for_timeout(min(300, timeout_ms))
             return
-        if str(initialized).lower() == "true":
-            return
-        deadline = time.monotonic() + timeout_ms / 1000.0
+        deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
         while time.monotonic() < deadline:
             try:
                 if str(root.get_attribute("data-initialized") or "").lower() == "true":
@@ -414,7 +421,7 @@ class ProductPage(BasePage):
                 return
             self.page.wait_for_timeout(100)
 
-    def _open_grouped_color_picker(self, timeout_ms: int = 5_000) -> None:
+    def _open_grouped_color_picker(self, timeout_ms: int = 10_000) -> None:
         root = self.color_group()
         try:
             root.wait_for(state="visible", timeout=timeout_ms)
@@ -508,50 +515,38 @@ class ProductPage(BasePage):
             return display.inner_text().strip() or None
         return None
 
-    def _grouped_first_available_color(self, *, close: bool = True) -> str:
-        self._open_grouped_color_picker()
-        try:
-            def first_available(items: list[dict]) -> Optional[str]:
-                for item in items:
-                    if item.get("selected") or item.get("disabled"):
-                        continue
-                    if not item.get("visible"):
-                        continue
-                    value = str(item.get("value") or "")
-                    if value:
-                        return value
-                return None
-
-            value = first_available(self._grouped_choice_snapshot())
-            if value:
-                return value
-            tabs = self._grouped_color_group_tabs()
-            for i in range(tabs.count()):
-                tab = tabs.nth(i)
-                try:
-                    if not tab.is_visible():
-                        continue
-                    tab.click()
-                except Exception:
+    def _grouped_first_available_color(self) -> str:
+        def first_available(items: list[dict], *, require_visible: bool) -> Optional[str]:
+            for item in items:
+                if item.get("selected") or item.get("disabled"):
                     continue
-                value = first_available(self._grouped_choice_snapshot())
+                if require_visible and not item.get("visible"):
+                    continue
+                value = str(item.get("value") or "")
                 if value:
                     return value
-            selected = self._grouped_selected_value()
-            if selected:
-                return selected
-            raise RuntimeError("No available grouped color option to select")
-        finally:
-            if close:
-                self._close_grouped_color_picker()
+            return None
+
+        items = self._grouped_choice_snapshot()
+        value = first_available(items, require_visible=True) or first_available(
+            items, require_visible=False
+        )
+        if value:
+            return value
+        selected = self._grouped_selected_value()
+        if selected:
+            return selected
+        raise RuntimeError("No available grouped color option to select")
 
     def _select_grouped_color(self, value: Optional[str] = None) -> str:
+        if value is None:
+            value = self._grouped_first_available_color()
+        target = self._normalized(value)
+        selected = self._grouped_selected_value()
+        if selected and self._normalized(selected) == target:
+            return value
         self._open_grouped_color_picker()
         try:
-            if value is None:
-                value = self._grouped_first_available_color(close=False)
-            target = self._normalized(value)
-
             def find_item() -> Optional[dict]:
                 items = self._grouped_choice_snapshot()
                 for item in items:
@@ -1762,13 +1757,13 @@ class ProductPage(BasePage):
         return {**probe, "declared": declared or None, "status": status}
 
     def _grouped_available_colors(self) -> list[str]:
-        self._open_grouped_color_picker()
+        # Choices are rendered in the DOM even while the panel is closed.
+        # Reading them without opening the overlay avoids both a slow picker
+        # initialization and the panel intercepting the following size click.
         try:
             snapshot = self._grouped_choice_snapshot()
         except Exception:
             snapshot = []
-        finally:
-            self._close_grouped_color_picker()
         values: list[str] = []
         selected_value = ""
         for item in snapshot:

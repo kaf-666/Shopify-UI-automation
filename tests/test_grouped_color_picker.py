@@ -6,6 +6,8 @@ valid variant-color control.
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 from playwright.sync_api import sync_playwright
 
@@ -15,7 +17,8 @@ _CONFIG = {"pages": {"product": {"selectors": {}}}}
 
 _GROUPED_HTML = """
 <form class="product_form">
-  <div class="grouped-variant-color-picker" data-grouped-variant-color-picker>
+  <div class="grouped-variant-color-picker" data-grouped-variant-color-picker
+       data-initialized="true">
     <p class="grouped-variant-color-picker__label">
       COLOR - <span data-grouped-variant-color-display-value>As Pic</span>
     </p>
@@ -148,6 +151,48 @@ def test_grouped_picker_closes_panel_after_discovery_and_selection(page):
     assert not panel.is_visible()
 
     assert product.first_available_color() == "Black"
+    assert not panel.is_visible()
+
+
+def test_grouped_picker_waits_for_delayed_initialization_flag(page):
+    page.set_content(
+        _GROUPED_HTML.replace(
+            'data-initialized="true"',
+            "",
+        )
+    )
+    product = ProductPage(page, _CONFIG, "desktop")
+    page.evaluate(
+        """() => setTimeout(() => {
+            const root = document.querySelector('.grouped-variant-color-picker');
+            root.setAttribute('data-initialized', 'true');
+        }, 600)"""
+    )
+
+    started = time.monotonic()
+    product._wait_grouped_color_initialized(timeout_ms=1_500)
+    elapsed = time.monotonic() - started
+
+    assert elapsed >= 0.5
+    assert page.locator(
+        ".grouped-variant-color-picker"
+    ).get_attribute("data-initialized") == "true"
+
+
+def test_grouped_picker_returns_selected_color_without_opening_uninitialized_panel(page):
+    page.set_content(
+        _GROUPED_HTML.replace(
+            'data-initialized="true"',
+            "",
+        )
+    )
+    product = ProductPage(page, _CONFIG, "desktop")
+    panel = page.locator(".grouped-variant-color-picker__panel")
+
+    started = time.monotonic()
+    assert product.select_color("As Pic") == "As Pic"
+
+    assert time.monotonic() - started < 1.0
     assert not panel.is_visible()
 
 
