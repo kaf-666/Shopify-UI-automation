@@ -178,6 +178,80 @@ def test_lazy_color_discovery_stops_at_first_purchasable_candidate(page, monkeyp
     assert calls["count"] <= 3
 
 
+def test_grouped_picker_selection_closes_overlay_before_size_click(page):
+    page.set_content("""
+    <style>
+      .grouped-variant-color-picker__panel:not([hidden]) {
+        position: fixed; top: 120px; left: 0; right: 0; bottom: 0;
+        z-index: 1000; background: white;
+      }
+    </style>
+    <form id="purchase">
+      <h1 id="title">Synthetic Dress</h1>
+      <span id="price">$10.00</span>
+      <div id="colors">
+        <div class="grouped-variant-color-picker" data-initialized="true">
+          <button class="grouped-variant-color-picker__toggle" type="button"
+                  aria-expanded="false">As Pic</button>
+          <div class="grouped-variant-color-picker__panel" hidden>
+            <button type="button" role="tab" aria-selected="true"
+                    data-grouped-variant-color-group="as-pic">As Pic</button>
+            <button type="button" role="tab" aria-selected="false"
+                    data-grouped-variant-color-group="black">Black</button>
+            <div data-grouped-variant-color-choice-group="as-pic">
+              <button type="button" data-grouped-variant-color-choice
+                      data-grouped-variant-color-value="As Pic"
+                      data-grouped-variant-color-name="as pic"
+                      class="is-selected">As Pic</button>
+            </div>
+            <div data-grouped-variant-color-choice-group="black" hidden>
+              <button type="button" data-grouped-variant-color-choice
+                      data-grouped-variant-color-value="Black"
+                      data-grouped-variant-color-name="black">Black</button>
+            </div>
+          </div>
+          <span data-grouped-variant-color-display-value>As Pic</span>
+        </div>
+      </div>
+      <div id="sizes">
+        <label><input hidden type="radio" name="properties[Size]" value="US0">US0</label>
+        <label><input hidden type="radio" name="properties[Size]" value="US2">US2</label>
+      </div>
+      <button id="atc" type="button" disabled>Add To Cart</button>
+    </form>
+    <script>
+      const root = document.querySelector('.grouped-variant-color-picker');
+      const toggle = root.querySelector('.grouped-variant-color-picker__toggle');
+      const panel = root.querySelector('.grouped-variant-color-picker__panel');
+      const choices = [...root.querySelectorAll('[data-grouped-variant-color-choice]')];
+      const sizes = [...document.querySelectorAll('#sizes input')];
+      const atc = document.querySelector('#atc');
+      const sync = () => {
+        const s = (sizes.find(i => i.checked) || {}).value || '';
+        atc.disabled = !s;
+      };
+      toggle.addEventListener('click', () => {
+        const open = toggle.getAttribute('aria-expanded') === 'true';
+        toggle.setAttribute('aria-expanded', open ? 'false' : 'true');
+        panel.hidden = open;
+      });
+      choices.forEach(choice => choice.addEventListener('click', () => {
+        choices.forEach(item => item.classList.remove('is-selected'));
+        choice.classList.add('is-selected');
+        toggle.setAttribute('aria-expanded', 'false');
+        panel.hidden = true;
+      }));
+      sizes.forEach(size => size.addEventListener('change', sync));
+    </script>
+    """)
+    product = ProductPage(page, _config(timeout_ms=5_000), "desktop")
+
+    color, size = product.select_purchasable_variant()
+
+    assert (color, size) == ("As Pic", "US0")
+    assert page.locator(".grouped-variant-color-picker__panel").is_hidden()
+
+
 def test_mobile_readiness_probe_window_allows_async_enablement(page):
     page.set_content("""
     <form id="purchase">
