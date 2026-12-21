@@ -212,6 +212,53 @@ def test_real_empty_cart_operations_never_claim_posts(monkeypatch, tmp_path):
                not r["clear_requested"] for r in vp["cleanup"]["journeys"])
 
 
+def test_direct_precondition_cleanups_are_audited_and_validate(monkeypatch, tmp_path):
+    from scripts import run_website_smoke_v1 as cli
+    from tests.test_full_cart_cleanup import make_runtime
+
+    monkeypatch.setattr("tests.website_smoke_v1_cases.capture_case_failure", lambda *_a: None)
+
+    def journey(self, name):
+        self._journey = name
+        api = self.runtime.context.request
+        if name == "direct":
+            self._mutation_policy.set_scope(self.viewport, "direct", "WSMOKE-DIRECT-01", "CASE")
+            api.cart = cart(1)
+            self._prepare_independent_direct_sample(1)
+            api.cart = cart(1)
+            self._prepare_independent_direct_sample(2)
+        api.cart = cart(1)
+        for case_id in self._journey_cases(name):
+            case_name, deps, _journey, _fn = self._cases[case_id]
+            self._run_case(case_id, case_name, deps, lambda: "offline case")
+
+    monkeypatch.setattr(WebsiteSmokeV1Runner, "_run_journey", journey)
+
+    def create(viewport, **_kwargs):
+        return make_runtime(FakeAPI())
+
+    monkeypatch.setattr(cli, "create_browser", create)
+    monkeypatch.setattr(cli, "close_browser", lambda _runtime: None)
+    monkeypatch.setattr(cli, "ARTIFACT_ROOT", tmp_path)
+    assert cli.main(["--site", "mondressy", "--viewport", "desktop"]) == 0
+    path = next(tmp_path.rglob("results.json"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    vp = data["viewports"][0]
+    preconditions = vp["cleanup"]["precondition_reports"]
+    assert len(preconditions) == 2
+    assert all(r["journey"] == "direct" and r["status"] == "PASS" for r in preconditions)
+    records = vp["mutation_summary"]["api_cleanup"]["records"]
+    report_ids = {r["operation_id"] for r in vp["cleanup"]["journeys"] + preconditions}
+    assert len(records) == 5
+    assert all(r["operation_id"] in report_ids for r in records)
+    assert validate_json(path.parent, "website_smoke_v1")
+    audit = json.loads(
+        (path.parent / vp["cleanup"]["audit_path"]).read_text(encoding="utf-8")
+    )
+    assert audit["precondition_reports"] == preconditions
+    assert audit["mutation_summary"] == vp["mutation_summary"]
+
+
 def test_same_operation_later_verified_success_is_not_blanket_500_failure(monkeypatch, tmp_path):
     # Explicit test harness recovery, not a production retry feature.
     original = ShoppingFlow.cleanup_cart
