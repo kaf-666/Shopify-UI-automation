@@ -219,6 +219,7 @@ class WebsiteSmokeV1Runner:
         self.cleanup_error = ""
         self.cleanup_detail = "FINAL_CLEANUP_NOT_RUN"
         self.cleanup_reports = []
+        self.precondition_cleanup_reports = []
         self.cleanup_artifact = None
         self._final_cleanup_done = False
         self.execution_phase = "CREATED"
@@ -727,23 +728,31 @@ class WebsiteSmokeV1Runner:
         self._update_cleanup_summary()
 
     def _update_cleanup_summary(self) -> None:
-        statuses = [item["status"] for item in self.cleanup_reports]
+        precondition_reports = getattr(self, "precondition_cleanup_reports", [])
+        all_reports = [*self.cleanup_reports, *precondition_reports]
+        statuses = [item["status"] for item in all_reports]
         self.cleanup_status = ("FAIL" if "FAIL" in statuses else
                                "BLOCKED" if "BLOCKED" in statuses else "PASS")
         self.cleanup_error = "; ".join(
-            item["safe_error_code"] for item in self.cleanup_reports
+            item["safe_error_code"] for item in all_reports
             if item["status"] != "PASS"
         )
         self.cleanup_detail = "CART_VERIFIED_EMPTY" if self.cleanup_status == "PASS" else "CLEANUP_UNVERIFIED"
 
     def cleanup_contract_snapshot(self) -> dict:
-        return {"contract_version": 3, "progress": {
+        snapshot = {"contract_version": 3, "progress": {
             "phase": self.execution_phase, "active_journey": self.active_journey,
             "completed_journeys": list(self.completed_journeys),
             "pre_clean_completed": self.pre_clean_completed,
             "recorded_case_ids": list(self.results),
             "final_cleanup_attempted": self._final_cleanup_done,
         }}
+        precondition_reports = getattr(self, "precondition_cleanup_reports", [])
+        if precondition_reports:
+            snapshot["precondition_reports"] = [
+                dict(report) for report in precondition_reports
+            ]
+        return snapshot
 
     def finalize_cleanup(self) -> None:
         """Idempotent final cleanup, also called by CLI before policy detach."""
@@ -1137,6 +1146,11 @@ class WebsiteSmokeV1Runner:
                 "CART_PRECONDITION_UNVERIFIED",
                 f"direct sample P{slot} cart precondition: {exc.category}",
             ) from exc
+        finally:
+            report = getattr(self.flow, "last_cleanup_report", None)
+            if isinstance(report, dict):
+                self.precondition_cleanup_reports.append(dict(report))
+                self._update_cleanup_summary()
 
     def _c_direct01(self, slot: int = 1) -> str:
         """Direct PDP Landing：固定商品样本直达 PDP，购买区完整初始化。"""

@@ -149,11 +149,14 @@ def validate_progress(value, viewport, cases, partial, fatal, overall, case_ids)
 
 def validate_operations(value, mutation, viewport):
     """Match each cleanup's final attempt to its saved authorization/response."""
-    reports = value.get("journeys", [])
+    journey_reports = value.get("journeys", [])
+    precondition_reports = value.get("precondition_reports", [])
     api = mutation.get("api_cleanup") if isinstance(mutation, dict) else None
     records = api.get("records") if isinstance(api, dict) else None
-    if not isinstance(records, list) or not isinstance(reports, list):
+    if (not isinstance(records, list) or not isinstance(journey_reports, list)
+            or not isinstance(precondition_reports, list)):
         return False
+    reports = [*journey_reports, *precondition_reports]
     required = {"operation_id", "attempt_id", "journey", "clear_requested", "status",
                 "precheck_status", "api_policy_decision", "postcheck_status",
                 "cart_item_count", "safe_error_code", "clear_response_category"}

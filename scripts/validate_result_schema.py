@@ -476,11 +476,13 @@ def _validate_cleanup_audit(run_dir: Path, viewport: object, value: dict, *,
     from utils.cart_cleanup import SAFE_CLEANUP_ERRORS, cleanup_report
 
     reports = value.get("journeys")
-    valid = isinstance(reports, list) and bool(reports)
+    precondition_reports = value.get("precondition_reports", [])
+    valid = isinstance(reports, list) and bool(reports) and isinstance(precondition_reports, list)
     if not valid:
         return check(False, "Full cleanup audit records")
     journeys = []
-    for report in reports:
+    all_reports = [*reports, *precondition_reports]
+    for index, report in enumerate(all_reports):
         expected_keys = set(cleanup_report("", ""))
         if not v3:
             expected_keys -= {"operation_id", "attempt_id"}
@@ -524,10 +526,11 @@ def _validate_cleanup_audit(run_dir: Path, viewport: object, value: dict, *,
             valid = (count == 0) and valid
         if not report["clear_requested"]:
             valid = report["clear_response_category"] == "NOT_REQUESTED" and valid
-        journeys.append(report["journey"])
+        if index < len(reports):
+            journeys.append(report["journey"])
     valid = len(journeys) == len(set(journeys)) and valid
-    expected_status = ("FAIL" if any(r.get("status") == "FAIL" for r in reports if isinstance(r, dict))
-                       else "BLOCKED" if any(r.get("status") == "BLOCKED" for r in reports if isinstance(r, dict))
+    expected_status = ("FAIL" if any(r.get("status") == "FAIL" for r in all_reports if isinstance(r, dict))
+                       else "BLOCKED" if any(r.get("status") == "BLOCKED" for r in all_reports if isinstance(r, dict))
                        else "PASS")
     path = value.get("audit_path")
     if path is None:
@@ -545,6 +548,9 @@ def _validate_cleanup_audit(run_dir: Path, viewport: object, value: dict, *,
                 if valid:
                     audit = json.loads(resolved.read_text(encoding="utf-8"))
                     valid = audit.get("viewport") == viewport and audit.get("status") == value.get("status") and audit.get("journeys") == reports
+                    if precondition_reports or "precondition_reports" in value or "precondition_reports" in audit:
+                        valid = (audit.get("precondition_reports", []) == precondition_reports
+                                 and valid)
                     if v3:
                         valid = (audit.get("contract_version") == 3 and
                                  audit.get("progress") == value.get("progress") and valid)
