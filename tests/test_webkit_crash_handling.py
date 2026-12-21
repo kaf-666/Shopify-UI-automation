@@ -117,6 +117,32 @@ def test_readiness_uses_bounded_attachment_wait_instead_of_unbounded_count():
     assert atc.wait_calls == [("attached", READINESS_SNAPSHOT_PROBE_TIMEOUT_MS)]
 
 
+def test_readiness_attachment_wait_allows_slow_webkit_renderer():
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    class _SlowAttachLocator(_AttachedLocator):
+        def wait_for(self, *, state, timeout):
+            self.wait_calls.append((state, timeout))
+            if timeout < 1_000:
+                raise PlaywrightTimeoutError("renderer busy")
+
+    product = object.__new__(ProductPage)
+    root = _SlowAttachLocator()
+    title = _AttachedLocator()
+    atc = _AttachedLocator()
+    product.purchase_area = lambda: root
+    product.title = lambda: title
+    product.add_to_cart_button = lambda: atc
+    product._size_resolver = lambda: _ReadySizeResolver()
+    product.has_actionable_color = lambda deadline=None: True
+    product._readiness_deadline = time.monotonic() + 30
+
+    snapshot = product._readiness_snapshot()
+
+    assert snapshot["purchase_area_attached"] is True
+    assert root.wait_calls[0][1] >= 1_000
+
+
 def test_readiness_propagates_browser_target_closed_instead_of_reporting_app_failure():
     error = _TargetClosedError("Target page, context or browser has been closed")
     product, *_ = _readiness_product(root_error=error)
@@ -170,7 +196,7 @@ def test_size_readiness_dom_uses_timeout_bearing_evaluate():
     assert state["normal_size_available"] == 1
     expression, _args, timeout = purchase.evaluate_kwargs
     assert "purchase" in expression
-    assert 1 <= timeout <= 250
+    assert timeout >= 250
 
 
 class _CrashPage:

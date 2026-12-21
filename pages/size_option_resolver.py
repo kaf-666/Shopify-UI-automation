@@ -233,7 +233,7 @@ class SizeOptionResolver:
             timeout = SIZE_READINESS_NATIVE_TIMEOUT_MS
             if deadline is not None:
                 remaining = int(max(0, (deadline - time.monotonic()) * 1000))
-                timeout = max(1, min(timeout, remaining))
+                timeout = max(1, remaining)
             try:
                 wait_for(state="attached", timeout=timeout)
                 total += 1
@@ -606,10 +606,7 @@ class SizeOptionResolver:
         if deadline is not None:
             timeout_ms = max(
                 1,
-                min(
-                    SIZE_READINESS_NATIVE_TIMEOUT_MS,
-                    int(max(0, (deadline - time.monotonic()) * 1000)),
-                ),
+                int(max(0, (deadline - time.monotonic()) * 1000)),
             )
         self._readiness_dom_timeout_ms = timeout_ms
         try:
@@ -633,7 +630,7 @@ class SizeOptionResolver:
             # One bounded native check replaces the per-attribute timeout chain;
             # it shares the existing global deadline, never receives a new one.
             timeout = SIZE_READINESS_NATIVE_TIMEOUT_MS if deadline is None else max(
-                1, min(SIZE_READINESS_NATIVE_TIMEOUT_MS, int((deadline-time.monotonic())*1000)))
+                1, int(max(0, (deadline - time.monotonic()) * 1000)))
             try:
                 disabled = radio.is_disabled(timeout=timeout)
             except Exception as exc:

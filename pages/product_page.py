@@ -1066,10 +1066,16 @@ class ProductPage(BasePage):
             return value
 
         probe_timeout = self._readiness_probe_timeout_ms()
+        remaining_deadline_ms = self._readiness_remaining_ms()
+        attach_timeout = (
+            max(probe_timeout, remaining_deadline_ms)
+            if remaining_deadline_ms is not None
+            else probe_timeout
+        )
         purchase_count = int(
             timed(
                 "root_check_ms",
-                lambda: self._bounded_locator_attached_count(root, probe_timeout),
+                lambda: self._bounded_locator_attached_count(root, attach_timeout),
                 0,
             )
         )
@@ -1077,7 +1083,7 @@ class ProductPage(BasePage):
         title_visible = bool(
             timed(
                 "title_check_ms",
-                lambda: title.is_visible(timeout=probe_timeout),
+                lambda: title.is_visible(timeout=attach_timeout),
                 False,
             )
         )
@@ -1133,7 +1139,7 @@ class ProductPage(BasePage):
         atc_count = int(
             timed(
                 "atc_count_ms",
-                lambda: self._bounded_locator_attached_count(atc, probe_timeout),
+                lambda: self._bounded_locator_attached_count(atc, attach_timeout),
                 0,
             )
         )
@@ -1144,7 +1150,7 @@ class ProductPage(BasePage):
                 timed(
                     "atc_visible_check_ms",
                     lambda: atc.is_visible(
-                        timeout=self._readiness_probe_timeout_ms()
+                        timeout=attach_timeout
                     ),
                     False,
                 )
@@ -1153,7 +1159,7 @@ class ProductPage(BasePage):
                 timed(
                     "atc_enabled_check_ms",
                     lambda: atc.is_enabled(
-                        timeout=self._readiness_probe_timeout_ms()
+                        timeout=attach_timeout
                     ),
                     False,
                 )
