@@ -25,6 +25,7 @@ from pages.size_option_resolver import (
     SizeGroupNotFoundError,
     SizeOptionResolver,
 )
+from utils.browser_failure import BrowserTargetError, browser_failure_category
 
 FREE_SIZE_MARKER = DEFAULT_FREE_SIZE_MARKER
 # A short per-node probe keeps readiness bounded while allowing a busy
@@ -616,7 +617,12 @@ class ProductPage(BasePage):
             }""", config, timeout=timeout_ms or self._readiness_probe_timeout_ms(
                 max_ms=THEME_READINESS_PROBE_TIMEOUT_MS))
             return {"theme_ready_status": "READY" if ready else "INITIALIZING"}
-        except Exception:
+        except Exception as exc:
+            category = browser_failure_category(exc)
+            if category:
+                raise BrowserTargetError(
+                    category, f"{category}: browser target unavailable"
+                ) from exc
             return {"theme_ready_status": "DOM_READ_ERROR"}
 
     def _wait_theme_ready(self, timeout_ms: int = 15_000) -> None:
@@ -685,7 +691,12 @@ class ProductPage(BasePage):
             }""", {"config": config, "expectedColor": expected_color,
                    "colorSelector": self.resolve_selector("color")["value"]},
                 timeout=self._readiness_probe_timeout_ms())
-        except Exception:
+        except Exception as exc:
+            category = browser_failure_category(exc)
+            if category:
+                raise BrowserTargetError(
+                    category, f"{category}: browser target unavailable"
+                ) from exc
             return {"variant_sync_status": "DOM_READ_ERROR",
                     "submitted_variant_id": None, "expected_variant_id": None}
 
@@ -811,7 +822,12 @@ class ProductPage(BasePage):
                 return bool(
                     toggle.count() and toggle.is_visible() and toggle.is_enabled()
                 )
-            except Exception:
+            except Exception as exc:
+                category = browser_failure_category(exc)
+                if category:
+                    raise BrowserTargetError(
+                        category, f"{category}: browser target unavailable"
+                    ) from exc
                 return False
         config = self._color_option_control_config()
         # One read-only browser task replaces many sequential protocol reads.
@@ -884,7 +900,12 @@ class ProductPage(BasePage):
                 if not options.nth(candidate).is_disabled(timeout=timeout):
                     return True
             return False
-        except Exception:
+        except Exception as exc:
+            category = browser_failure_category(exc)
+            if category:
+                raise BrowserTargetError(
+                    category, f"{category}: browser target unavailable"
+                ) from exc
             return False
 
     def available_size_count(self) -> int:
@@ -940,10 +961,51 @@ class ProductPage(BasePage):
             self.page.wait_for_timeout(min(200, remaining))
 
     @staticmethod
+    def _bounded_locator_attached_count(locator, timeout_ms: int) -> int:
+        """Check attachment with a bounded wait instead of unbounded count().
+
+        Playwright's ``locator.count()`` has no timeout and can hang forever
+        when a WebKit page target becomes unresponsive. Readiness only needs
+        existence (a lower bound), so wait for the first match with a timeout.
+        Test doubles without ``wait_for`` keep the historical count fallback.
+        """
+        target = getattr(locator, "first", locator)
+        wait_for = getattr(target, "wait_for", None)
+        if callable(wait_for):
+            try:
+                wait_for(state="attached", timeout=max(1, int(timeout_ms)))
+                return 1
+            except PlaywrightTimeoutError:
+                return 0
+            except Exception as exc:
+                category = browser_failure_category(exc)
+                if category:
+                    raise BrowserTargetError(
+                        category, f"{category}: browser target unavailable"
+                    ) from exc
+                return 0
+        try:
+            return int(locator.count())
+        except Exception as exc:
+            category = browser_failure_category(exc)
+            if category:
+                raise BrowserTargetError(
+                    category, f"{category}: browser target unavailable"
+                ) from exc
+            return 0
+
+    @staticmethod
     def _safe_state(check, default=False):
         try:
             return check()
-        except Exception:
+        except BrowserTargetError:
+            raise
+        except Exception as exc:
+            category = browser_failure_category(exc)
+            if category:
+                raise BrowserTargetError(
+                    category, f"{category}: browser target unavailable"
+                ) from exc
             return default
 
     @staticmethod
@@ -1004,7 +1066,13 @@ class ProductPage(BasePage):
             return value
 
         probe_timeout = self._readiness_probe_timeout_ms()
-        purchase_count = int(timed("root_check_ms", root.count, 0))
+        purchase_count = int(
+            timed(
+                "root_check_ms",
+                lambda: self._bounded_locator_attached_count(root, probe_timeout),
+                0,
+            )
+        )
         purchase_attached = purchase_count > 0
         title_visible = bool(
             timed(
@@ -1062,7 +1130,13 @@ class ProductPage(BasePage):
                 False,
             )
         )
-        atc_count = int(timed("atc_count_ms", atc.count, 0))
+        atc_count = int(
+            timed(
+                "atc_count_ms",
+                lambda: self._bounded_locator_attached_count(atc, probe_timeout),
+                0,
+            )
+        )
         atc_visible = False
         atc_enabled = False
         if atc_count > 0:

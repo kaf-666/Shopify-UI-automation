@@ -30,6 +30,7 @@ class PageDiagnostics:
         self.request_failures: list[dict] = []
         self.last_document: Optional[dict] = None
         self._pages: set[int] = set()
+        self._crashed_pages: set[int] = set()
 
     def attach(self, context) -> None:
         try:
@@ -54,9 +55,14 @@ class PageDiagnostics:
             page.on("pageerror", self._on_page_error)
             page.on("requestfailed", self._on_request_failed)
             page.on("response", self._on_response)
+            page.on("crash", lambda *_args, marker=marker: self._crashed_pages.add(marker))
         except Exception:
             # A page can disappear while popup listeners are being attached.
             return
+
+    def page_is_crashed(self, page) -> bool:
+        """Return whether Playwright reported a target crash for this page."""
+        return id(page) in self._crashed_pages
 
     def _on_console(self, message) -> None:
         if len(self.console) >= MAX_CONSOLE:
@@ -135,4 +141,5 @@ class PageDiagnostics:
             "page_errors": list(self.page_errors),
             "request_failures": list(self.request_failures),
             "last_document": dict(self.last_document) if self.last_document else None,
+            "page_crashed": bool(self._crashed_pages),
         }

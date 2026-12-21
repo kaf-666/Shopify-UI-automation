@@ -27,6 +27,10 @@ from utils.case_policy import (
     first_failure_record,
     is_retryable_layer,
 )
+from utils.browser_failure import (
+    BROWSER_TARGET_FAILURES,
+    browser_failure_category,
+)
 from utils.case_trace import case_trace, mark_recovered, step
 from utils.result import CaseResult, iso_now
 from utils.smoke_case_contract import (
@@ -46,6 +50,15 @@ STATUS_FAIL = "FAIL"
 STATUS_BLOCKED = "BLOCKED"
 
 CF_CHALLENGE_MARKERS = ("just a moment", "cf-challenge", "attention required")
+
+
+class _BrowserRecoveryRequested(Exception):
+    """Internal signal: replay the current Readonly journey on a fresh page."""
+
+    def __init__(self, case_id: str, category: str) -> None:
+        self.case_id = case_id
+        self.category = category
+        super().__init__(category)
 
 READONLY_DIRECT_IDS = tuple(
     case_id for product_ids in READONLY_DIRECT_CASE_IDS for case_id in product_ids
@@ -179,11 +192,32 @@ class WebsiteSmokeReadonlyV1Runner:
     # ---------------------------------------------------------------- helpers
     def _cf_detected(self) -> bool:
         """按挑战页特征判断当前页面是否被 Cloudflare 托管挑战拦截。"""
-        try:
-            body = self.page.content().lower()[:2000]
-            title = (self.page.title() or "").lower()
-        except Exception:
+        if self._browser_failure_category() in BROWSER_TARGET_FAILURES:
             return False
+        body = ""
+        title = ""
+        locator = getattr(self.page, "locator", None)
+        if callable(locator):
+            try:
+                body = str(locator("body").first.evaluate(
+                    "el => (el.innerText || el.textContent || '').slice(0, 2000)",
+                    timeout=250,
+                ) or "").lower()
+            except Exception:
+                body = ""
+            try:
+                title = str(locator("title").first.evaluate(
+                    "el => (el.textContent || '').slice(0, 200)",
+                    timeout=250,
+                ) or "").lower()
+            except Exception:
+                title = ""
+        else:
+            try:
+                body = self.page.content().lower()[:2000]
+                title = (self.page.title() or "").lower()
+            except Exception:
+                return False
         return any(marker in body or marker in title for marker in CF_CHALLENGE_MARKERS)
 
     def _capture_evidence(
@@ -209,7 +243,8 @@ class WebsiteSmokeReadonlyV1Runner:
                     error=error,
                     diagnostics=getattr(self.runtime, "diagnostics", None),
                     trace_path=trace_rel,
-                    classification=getattr(error, "category", None)
+                    classification=context.get("classification")
+                    or getattr(error, "category", None)
                     or type(error).__name__,
                     failure_layer=context.get("failure_layer"),
                     criticality=context.get("criticality"),
@@ -257,7 +292,42 @@ class WebsiteSmokeReadonlyV1Runner:
         self._extra_pages.append(self.page)
         self.page = actual_page
 
-    def _run_case(self, case_id: str, name: str, deps: List[str], fn: Callable) -> None:
+    def _browser_failure_category(self, exc: Optional[BaseException] = None) -> Optional[str]:
+        category = browser_failure_category(exc)
+        if category:
+            return category
+        if exc is not None:
+            value = getattr(exc, "category", None)
+            if value in BROWSER_TARGET_FAILURES:
+                return value
+        runtime = getattr(self, "runtime", None)
+        diagnostics = getattr(runtime, "diagnostics", None)
+        checker = getattr(diagnostics, "page_is_crashed", None)
+        page = getattr(self, "page", None)
+        try:
+            if callable(checker) and page is not None and checker(page):
+                return "BROWSER_TARGET_CRASHED"
+        except Exception:
+            pass
+        try:
+            is_closed = getattr(page, "is_closed", None)
+            if callable(is_closed) and is_closed():
+                return "BROWSER_TARGET_CLOSED"
+        except Exception:
+            pass
+        return None
+
+    def _run_case(
+        self,
+        case_id: str,
+        name: str,
+        deps: List[str],
+        fn: Callable,
+        *,
+        recoverable_browser_retry: bool = False,
+        prior_failure: Optional[dict] = None,
+        prior_attempts: int = 0,
+    ) -> None:
         """执行一个 Case；依赖只在当前 Journey 内生效。"""
         for dep in deps:
             dep_result = self.results.get(dep)
@@ -284,8 +354,8 @@ class WebsiteSmokeReadonlyV1Runner:
         started_ts = iso_now()
         started = time.perf_counter()
         state_before = dict(self.state) if isinstance(getattr(self, "state", None), dict) else None
-        attempts = 0
-        first_failure = None
+        attempts = prior_attempts
+        first_failure = dict(prior_failure) if isinstance(prior_failure, dict) else None
         try:
             while True:
                 attempts += 1
@@ -354,6 +424,10 @@ class WebsiteSmokeReadonlyV1Runner:
                     reasons = list(trace.recovery_reasons) if trace else []
                     if attempts > 1 and "INFRA_RETRY" not in reasons:
                         reasons.append("INFRA_RETRY")
+                    if (prior_failure
+                            and prior_failure.get("classification") in BROWSER_TARGET_FAILURES
+                            and "BROWSER_PAGE_RECOVERY" not in reasons):
+                        reasons.append("BROWSER_PAGE_RECOVERY")
                     recovery_reason = "; ".join(reasons) if reasons else None
                     self.results[case_id] = CaseResult(
                         case_id,
@@ -373,14 +447,26 @@ class WebsiteSmokeReadonlyV1Runner:
                     return
 
                 kind, exc = failure
-                cf_now = self._cf_detected()
-                category = "PAGE_LOAD_FAILURE" if cf_now else (
-                    exc.category if kind == "flow" else type(exc).__name__
-                )
+                crash_category = self._browser_failure_category(exc)
+                cf_now = False if crash_category else self._cf_detected()
+                category = crash_category or ("PAGE_LOAD_FAILURE" if cf_now else (
+                    getattr(exc, "category", None) if kind == "flow" else (
+                        getattr(exc, "category", None) or type(exc).__name__
+                    )
+                ))
+                category = category or type(exc).__name__
                 layer = failure_layer_for(
                     category, cf_interruption=cf_now, exc_name=type(exc).__name__
                 )
-                if attempts < MAX_CASE_ATTEMPTS and is_retryable_layer(layer):
+                if category in BROWSER_TARGET_FAILURES:
+                    layer = "ENVIRONMENT"
+                if (recoverable_browser_retry and attempts == 1
+                        and category in BROWSER_TARGET_FAILURES):
+                    self._end_trace(case_id, keep=False)
+                    raise _BrowserRecoveryRequested(case_id, category)
+                if (attempts < MAX_CASE_ATTEMPTS
+                        and is_retryable_layer(layer)
+                        and category not in BROWSER_TARGET_FAILURES):
                     first_failure = first_failure or {
                         **first_failure_record(
                             category,
@@ -406,6 +492,7 @@ class WebsiteSmokeReadonlyV1Runner:
                     if trace and trace.recovery_reasons else None
                 )
                 packet_context = {
+                    "classification": category,
                     "failure_layer": layer,
                     "criticality": case_criticality(case_id),
                     "attempts": attempts,
@@ -510,13 +597,90 @@ class WebsiteSmokeReadonlyV1Runner:
         self._close_journey_page(old)
         self.page = new_page
 
+    def _recover_browser_page(self) -> bool:
+        """Create a fresh business page after a WebKit target crash."""
+        create = getattr(self.runtime, "new_business_page", None)
+        if not callable(create) or self._context is None:
+            return False
+        old = self.page
+        try:
+            new_page = create()
+        except Exception:
+            return False
+        if new_page is None or new_page is old:
+            return False
+        self._close_journey_page(old)
+        self.page = new_page
+        return True
+
     def _run_journey(self, journey: str) -> None:
-        """按注册表顺序执行 Journey；失败只阻塞其内部后继 Case。"""
+        """按注册表顺序执行 Journey；浏览器崩溃时在新页面重放一次。"""
         self._journey = journey
+        case_ids = self._journey_cases(journey)
+        state_before = (
+            dict(self.state)
+            if isinstance(getattr(self, "state", None), dict)
+            else {}
+        )
         self._start_journey_page()
-        for case_id in self._journey_cases(journey):
-            name, deps, _group, fn = self._cases[case_id]
-            self._run_case(case_id, name, deps, fn)
+        prior_failure: Dict[str, dict] = {}
+        prior_attempts: Dict[str, int] = {}
+        can_recover = (
+            self._context is not None
+            and callable(getattr(self.runtime, "new_business_page", None))
+        )
+        attempt = 1
+        while True:
+            recovery = None
+            for index, case_id in enumerate(case_ids):
+                name, deps, _group, fn = self._cases[case_id]
+                try:
+                    self._run_case(
+                        case_id,
+                        name,
+                        deps,
+                        fn,
+                        recoverable_browser_retry=(attempt == 1 and can_recover),
+                        prior_failure=prior_failure.get(case_id),
+                        prior_attempts=prior_attempts.get(case_id, 0),
+                    )
+                except _BrowserRecoveryRequested as exc:
+                    recovery = (index, exc)
+                    break
+            if recovery is None:
+                return
+            index, crash = recovery
+            prior_failure[crash.case_id] = {
+                **first_failure_record(
+                    crash.category,
+                    "ENVIRONMENT",
+                    f"{crash.category}: browser target unavailable",
+                ),
+                "attempt": 1,
+            }
+            prior_attempts[crash.case_id] = 1
+            if (attempt < MAX_CASE_ATTEMPTS and can_recover
+                    and self._recover_browser_page()):
+                for case_id in case_ids:
+                    self.results.pop(case_id, None)
+                self.state.clear()
+                if state_before:
+                    self.state.update(state_before)
+                attempt += 1
+                continue
+            name, deps, _group, fn = self._cases[crash.case_id]
+            self._run_case(
+                crash.case_id,
+                name,
+                deps,
+                fn,
+                prior_failure=prior_failure.get(crash.case_id),
+                prior_attempts=1,
+            )
+            for later_id in case_ids[index + 1:]:
+                lname, ldeps, _group, lfn = self._cases[later_id]
+                self._run_case(later_id, lname, ldeps, lfn)
+            return
 
     def _close_extra_pages(self) -> None:
         if not self._extra_pages:
