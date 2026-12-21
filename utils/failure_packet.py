@@ -41,16 +41,38 @@ def _safe_html(value: str) -> str:
     return text
 
 
+def _bounded_title(page) -> str:
+    locator = getattr(page, "locator", None)
+    if callable(locator):
+        try:
+            value = locator("title").first.evaluate(
+                "el => (el.textContent || '').slice(0, 500)", timeout=500
+            )
+            return sanitize_message(str(value or ""))
+        except Exception:
+            return ""
+    try:
+        return sanitize_message(str(page.title()))
+    except Exception:
+        return ""
+
+
+def _bounded_content(page) -> str:
+    locator = getattr(page, "locator", None)
+    if callable(locator):
+        return str(locator("html").first.evaluate(
+            "el => el.outerHTML", timeout=1_000
+        ))
+    return page.content()
+
+
 def _page_snapshot(page) -> tuple[dict, Optional[str]]:
     info = {"url": "", "title": ""}
     try:
         info["url"] = _safe_url(getattr(page, "url", ""))
     except Exception:
         pass
-    try:
-        info["title"] = sanitize_message(str(page.title()))
-    except Exception:
-        pass
+    info["title"] = _bounded_title(page)
     return info, None
 
 
@@ -111,6 +133,7 @@ def capture_failure_packet(
         "console": diag.get("console", []),
         "page_errors": diag.get("page_errors", []),
         "request_failures": diag.get("request_failures", []),
+        "page_crashed": bool(diag.get("page_crashed", False)),
         "trace": trace_path,
     }
     evidence: list[dict] = []
@@ -125,7 +148,7 @@ def capture_failure_packet(
 
     html_rel = f"{viewport}/{case_id}-failure.html"
     try:
-        content = page.content()
+        content = _bounded_content(page)
         if not isinstance(content, str):
             raise TypeError("page content is not text")
         write_run_text(_safe_html(content), artifact_dir, html_rel)

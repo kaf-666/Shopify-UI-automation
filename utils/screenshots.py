@@ -22,12 +22,19 @@ def capture_case_failure(
 
     优先整页截图，失败时回退为视口截图。
     """
+    def _shot(full_page: bool):
+        try:
+            return page.screenshot(full_page=full_page, timeout=5_000)
+        except TypeError:
+            # Lightweight test doubles expose only the historical signature.
+            return page.screenshot(full_page=full_page)
+
     try:
         rel = f"{viewport}/{case_id}-failure.png"
         try:
-            data = page.screenshot(full_page=True)
+            data = _shot(True)
         except Exception:
-            data = page.screenshot(full_page=False)
+            data = _shot(False)
         write_run_bytes(data, artifact_dir, rel)
         return rel
     except Exception:

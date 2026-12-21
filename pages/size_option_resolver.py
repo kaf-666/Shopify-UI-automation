@@ -15,6 +15,7 @@ from typing import Any, Callable, Optional
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from pages.size_readiness_probe import SIZE_OPTIONS_DOM, SIZE_READINESS_DOM
+from utils.browser_failure import BrowserTargetError, browser_failure_category
 
 
 SIZE_MODEL_01 = "SIZE_MODEL_01"
@@ -214,8 +215,36 @@ class SizeOptionResolver:
             if self._deadline_exhausted(deadline):
                 break
             selector = str(config.get("group_selector") or "")
-            if selector:
-                total += self.page.locator(selector).count()
+            if not selector:
+                continue
+            locator = self.page.locator(selector)
+            target = getattr(locator, "first", locator)
+            wait_for = getattr(target, "wait_for", None)
+            if not callable(wait_for):
+                try:
+                    total += int(locator.count())
+                except Exception as exc:
+                    category = browser_failure_category(exc)
+                    if category:
+                        raise BrowserTargetError(
+                            category, f"{category}: browser target unavailable"
+                        ) from exc
+                continue
+            timeout = SIZE_READINESS_NATIVE_TIMEOUT_MS
+            if deadline is not None:
+                remaining = int(max(0, (deadline - time.monotonic()) * 1000))
+                timeout = max(1, min(timeout, remaining))
+            try:
+                wait_for(state="attached", timeout=timeout)
+                total += 1
+            except PlaywrightTimeoutError:
+                continue
+            except Exception as exc:
+                category = browser_failure_category(exc)
+                if category:
+                    raise BrowserTargetError(
+                        category, f"{category}: browser target unavailable"
+                    ) from exc
         return total
 
     def detect(self, deadline: Optional[float] = None) -> Optional[SizeGroup]:
@@ -542,11 +571,26 @@ class SizeOptionResolver:
 
     def _readiness_dom(self):
         browser = self.page.context.browser
-        return self.purchase_area_factory().evaluate_all(SIZE_READINESS_DOM, {
+        args = {
             "models": self._readiness_models(),
             "webkit": browser is not None and browser.browser_type.name == "webkit",
             "custom_value": self._custom_measurement_config().get("trigger_value") or DEFAULT_FREE_SIZE_MARKER,
-            "custom_model": self._custom_measurement_config().get("id") or SIZE_MODEL_03})
+            "custom_model": self._custom_measurement_config().get("id") or SIZE_MODEL_03,
+        }
+        purchase = self.purchase_area_factory()
+        evaluate = getattr(purchase, "evaluate", None)
+        if callable(evaluate):
+            timeout = int(getattr(
+                self, "_readiness_dom_timeout_ms", SIZE_READINESS_NATIVE_TIMEOUT_MS
+            ))
+            # Locator.evaluate carries a timeout; evaluate_all does not and can
+            # hang indefinitely if a WebKit page target stops responding.
+            return evaluate(
+                "(purchase, payload) => (" + SIZE_READINESS_DOM + ")([purchase], payload)",
+                args,
+                timeout=max(1, timeout),
+            )
+        return purchase.evaluate_all(SIZE_READINESS_DOM, args)
 
     def readiness_snapshot(self, deadline: Optional[float] = None) -> dict:
         """Read metadata in one DOM task, then verify native disabled semantics.
@@ -558,9 +602,24 @@ class SizeOptionResolver:
         """
         if self._deadline_exhausted(deadline):
             return self._empty_readiness("DEADLINE_EXHAUSTED")
+        timeout_ms = SIZE_READINESS_NATIVE_TIMEOUT_MS
+        if deadline is not None:
+            timeout_ms = max(
+                1,
+                min(
+                    SIZE_READINESS_NATIVE_TIMEOUT_MS,
+                    int(max(0, (deadline - time.monotonic()) * 1000)),
+                ),
+            )
+        self._readiness_dom_timeout_ms = timeout_ms
         try:
             probe = self._readiness_dom()
-        except Exception:
+        except Exception as exc:
+            category = browser_failure_category(exc)
+            if category:
+                raise BrowserTargetError(
+                    category, f"{category}: browser target unavailable"
+                ) from exc
             return self._empty_readiness("DOM_READ_ERROR")
         state = probe["state"]
         errors = False
@@ -577,7 +636,12 @@ class SizeOptionResolver:
                 1, min(SIZE_READINESS_NATIVE_TIMEOUT_MS, int((deadline-time.monotonic())*1000)))
             try:
                 disabled = radio.is_disabled(timeout=timeout)
-            except Exception:
+            except Exception as exc:
+                category = browser_failure_category(exc)
+                if category:
+                    raise BrowserTargetError(
+                        category, f"{category}: browser target unavailable"
+                    ) from exc
                 errors = True
                 continue
             if self._deadline_exhausted(deadline):

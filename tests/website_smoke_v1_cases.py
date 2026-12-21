@@ -70,6 +70,10 @@ from utils.sample_resolver import (
     parse_full_sample_plans,
 )
 from utils.actionability import ElementObscuredError
+from utils.browser_failure import (
+    BROWSER_TARGET_FAILURES,
+    browser_failure_category,
+)
 from utils.case_policy import (
     MAX_CASE_ATTEMPTS,
     case_criticality,
@@ -288,13 +292,59 @@ class WebsiteSmokeV1Runner:
         })
 
     # ------------------------------------------------------------------- 辅助
+    def _browser_failure_category(self, exc: Optional[BaseException] = None) -> Optional[str]:
+        category = browser_failure_category(exc)
+        if category:
+            return category
+        if exc is not None:
+            value = getattr(exc, "category", None)
+            if value in BROWSER_TARGET_FAILURES:
+                return value
+        runtime = getattr(self, "runtime", None)
+        diagnostics = getattr(runtime, "diagnostics", None)
+        checker = getattr(diagnostics, "page_is_crashed", None)
+        page = getattr(self, "page", None)
+        try:
+            if callable(checker) and page is not None and checker(page):
+                return "BROWSER_TARGET_CRASHED"
+        except Exception:
+            pass
+        try:
+            is_closed = getattr(page, "is_closed", None)
+            if callable(is_closed) and is_closed():
+                return "BROWSER_TARGET_CLOSED"
+        except Exception:
+            pass
+        return None
+
     def _cf_detected(self) -> bool:
         """按挑战页特征判断当前页面是否被 Cloudflare 托管挑战拦截。"""
-        try:
-            body = self.page.content().lower()[:2000]
-            title = (self.page.title() or "").lower()
-        except Exception:
+        if self._browser_failure_category() in BROWSER_TARGET_FAILURES:
             return False
+        body = ""
+        title = ""
+        locator = getattr(self.page, "locator", None)
+        if callable(locator):
+            try:
+                body = str(locator("body").first.evaluate(
+                    "el => (el.innerText || el.textContent || '').slice(0, 2000)",
+                    timeout=250,
+                ) or "").lower()
+            except Exception:
+                body = ""
+            try:
+                title = str(locator("title").first.evaluate(
+                    "el => (el.textContent || '').slice(0, 200)",
+                    timeout=250,
+                ) or "").lower()
+            except Exception:
+                title = ""
+        else:
+            try:
+                body = self.page.content().lower()[:2000]
+                title = (self.page.title() or "").lower()
+            except Exception:
+                return False
         return any(m in body or m in title for m in CF_CHALLENGE_MARKERS)
 
     def _capture_evidence(
@@ -508,12 +558,17 @@ class WebsiteSmokeV1Runner:
                     with step(f"case.{case_id}"):
                         detail = fn()
             except FlowError as exc:
-                cf_now = self._cf_detected()
-                category = "PAGE_LOAD_FAILURE" if cf_now else exc.category
+                crash_category = self._browser_failure_category(exc)
+                cf_now = False if crash_category else self._cf_detected()
+                category = crash_category or ("PAGE_LOAD_FAILURE" if cf_now else exc.category)
                 layer = failure_layer_for(
                     category, cf_interruption=cf_now, exc_name=type(exc).__name__
                 )
-                if attempts < MAX_CASE_ATTEMPTS and is_retryable_layer(layer):
+                if category in BROWSER_TARGET_FAILURES:
+                    layer = "ENVIRONMENT"
+                if (attempts < MAX_CASE_ATTEMPTS
+                        and is_retryable_layer(layer)
+                        and category not in BROWSER_TARGET_FAILURES):
                     first_failure = first_failure or {
                         **first_failure_record(category, layer, str(exc)),
                         "attempt": attempts,
@@ -562,12 +617,21 @@ class WebsiteSmokeV1Runner:
                 )
                 return
             except Exception as exc:  # noqa: BLE001 — case isolation is the contract
-                cf_now = self._cf_detected()
-                category = "PAGE_LOAD_FAILURE" if cf_now else type(exc).__name__
+                crash_category = self._browser_failure_category(exc)
+                cf_now = False if crash_category else self._cf_detected()
+                category = crash_category or (
+                    "PAGE_LOAD_FAILURE" if cf_now else (
+                        getattr(exc, "category", None) or type(exc).__name__
+                    )
+                )
                 layer = failure_layer_for(
                     category, cf_interruption=cf_now, exc_name=type(exc).__name__
                 )
-                if attempts < MAX_CASE_ATTEMPTS and is_retryable_layer(layer):
+                if category in BROWSER_TARGET_FAILURES:
+                    layer = "ENVIRONMENT"
+                if (attempts < MAX_CASE_ATTEMPTS
+                        and is_retryable_layer(layer)
+                        and category not in BROWSER_TARGET_FAILURES):
                     first_failure = first_failure or {
                         **first_failure_record(
                             category, layer, f"{type(exc).__name__}: {exc}"
