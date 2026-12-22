@@ -168,9 +168,10 @@ failures never fall back. Readonly keeps the original single
 `pages.product.direct_urls` sample and is intentionally not expanded.
 
 Full purchase selections use `select_purchasable_variant()` for Direct, Search
-and Browse paths: it discovers available colors lazily, reads size options in
-one DOM task (with Playwright's native disabled check authoritative), probes
-post-selection readiness with a bounded 5-second per-combination window,
+and Browse paths: it discovers available colors lazily with one atomic probe,
+reads size option metadata in one DOM task and lazily native-checks only the
+requested size (with Playwright's native disabled check authoritative), probes
+post-selection readiness with a bounded 15-second per-combination window,
 returns the first purchasable pair, and reports `NO_PURCHASABLE_VARIANT`
 (DATA layer) when all combinations fail. The shared default selection budget
 is 45 seconds (override with `pages.product.variant_selection_timeout_ms`,
