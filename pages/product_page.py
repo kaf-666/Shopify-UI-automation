@@ -86,6 +86,61 @@ class ProductPage(BasePage):
         })
     """
 
+    _ACTIONABLE_COLOR_INDICES_JS = r"""(radios, config) => {
+        const norm = s => String(s || '').trim().toLowerCase();
+        const blocked = el => el && config.tokens.some(t =>
+            norm(el.getAttribute('class')).split(/\s+/).includes(t));
+        const visible = el => {
+            if (!el || !el.isConnected) return false;
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility !== 'visible') return false;
+            if (style.display === 'contents') {
+                return Array.from(el.childNodes).some(child => {
+                    if (child.nodeType === 1) return visible(child);
+                    if (child.nodeType !== 3) return false;
+                    const range = el.ownerDocument.createRange();
+                    range.selectNode(child);
+                    const rect = range.getBoundingClientRect();
+                    return rect.width > 0 && rect.height > 0;
+                });
+            }
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+        };
+        const inheritedAriaDisabled = radio => {
+            // Native radios have an implicit supported ARIA role.
+            // Explicit role handling is left to Playwright below.
+            if (radio.getAttribute('role')) return false;
+            for (let el = radio; el; el = el.parentElement || el.getRootNode().host) {
+                const value = (el.getAttribute('aria-disabled') || '').toLowerCase();
+                if (value === 'true') return true;
+                if (value === 'false') return false;
+            }
+            return false;
+        };
+        const excluded = new Set(config.excluded || []);
+        const indices = [];
+        for (let index = 0; index < radios.length; index++) {
+            if (excluded.has(index)) continue;
+            const radio = radios[index];
+            if (!radio.isConnected || radio.matches(':disabled') ||
+                inheritedAriaDisabled(radio) ||
+                norm(radio.getAttribute('aria-disabled')) === 'true' ||
+                blocked(radio) || blocked(radio.parentElement)) continue;
+            const label = radio.closest('label') || (radio.id &&
+                Array.from(radio.ownerDocument.querySelectorAll('label')).find(l => l.htmlFor === radio.id));
+            const variant = radio.closest('.variant-input');
+            let control;
+            if (['radio','native'].includes(config.strategy)) control = visible(radio) ? radio : null;
+            else if (['variant_input','variant-container'].includes(config.strategy)) control = visible(variant) ? variant : null;
+            else if (['associated_label','label','label_for'].includes(config.strategy)) control = label ? (visible(label) ? label : null) : visible(radio) ? radio : null;
+            else control = visible(radio) ? visible(variant) ? variant : radio : visible(label) ? label : null;
+            if (!control || norm(control.getAttribute('aria-disabled')) === 'true' || blocked(control)) continue;
+            indices.push(index);
+        }
+        return indices;
+    }"""
+
     def __init__(self, page, site_config: Optional[dict] = None,
                  viewport: str = "desktop", option_profile: Optional[dict] = None):
         super().__init__(page, site_config, viewport)
@@ -132,24 +187,37 @@ class ProductPage(BasePage):
         return self.locator("purchase_area").first
 
     # ------------------------------------------------------------------- 选项
-    def color_group(self):
+    def color_group(self, strategy: Optional[str] = None):
         """返回颜色选项组定位器（可被商品级 option profile 覆盖）。"""
         selector = str(self._option_profile().get("color_selector") or "").strip()
         if selector:
             return self.page.locator(selector).first
+        if strategy is not None:
+            if strategy == "grouped_picker":
+                return self.page.locator(GROUPED_COLOR_ROOT_SELECTOR).first
+            return self.locator("color").first
         if self._grouped_color_present():
             return self.page.locator(GROUPED_COLOR_ROOT_SELECTOR).first
         return self.locator("color").first
 
-    def color_options(self):
-        """返回颜色选项定位器集合（可被商品级 option profile 覆盖）。"""
-        if self._color_control_strategy() == "grouped_picker":
-            selector = str(self._option_profile().get("color_option_selector") or "").strip()
-            return self.color_group().locator(selector or GROUPED_COLOR_CHOICE_SELECTOR)
+    def _color_option_selector(self, strategy: Optional[str] = None) -> str:
         selector = str(self._option_profile().get("color_option_selector") or "").strip()
         if selector:
-            return self.color_group().locator(selector)
-        return self.color_group().locator('input[type="radio"]')
+            return selector
+        if strategy == "grouped_picker":
+            return GROUPED_COLOR_CHOICE_SELECTOR
+        return 'input[type="radio"]'
+
+    def color_options(self, strategy: Optional[str] = None):
+        """返回颜色选项定位器集合（可被商品级 option profile 覆盖）。"""
+        resolved = strategy if strategy is not None else self._color_control_strategy()
+        if resolved == "grouped_picker":
+            return self.color_group(strategy=resolved).locator(
+                self._color_option_selector(resolved)
+            )
+        return self.color_group(strategy=resolved).locator(
+            self._color_option_selector(resolved)
+        )
 
     def _size_resolver(self) -> SizeOptionResolver:
         """创建无 DOM 缓存的实时尺码解析器（支持商品级 native size 模型）。"""
@@ -804,6 +872,23 @@ class ProductPage(BasePage):
             )
         )
 
+    def _actionable_color_indices(self, options, config, excluded=None) -> list[int]:
+        raw = options.evaluate_all(
+            self._ACTIONABLE_COLOR_INDICES_JS,
+            {
+                "strategy": str(
+                    config.get("strategy") or config.get("control_strategy") or ""
+                ).strip().lower(),
+                "tokens": list(self._color_disabled_class_tokens()),
+                "excluded": list(excluded or []),
+            },
+        )
+        if type(raw) is int:
+            return [raw] if raw >= 0 else []
+        if not isinstance(raw, list):
+            return []
+        return [index for index in raw if type(index) is int and index >= 0]
+
     def has_actionable_color(self, deadline: Optional[float] = None) -> bool:
         """Return whether at least one color can be operated right now.
 
@@ -831,68 +916,13 @@ class ProductPage(BasePage):
                 return False
         config = self._color_option_control_config()
         # One read-only browser task replaces many sequential protocol reads.
-        # Return only a candidate index. The native disabled check remains
+        # Return only candidate indices. The native disabled check remains
         # authoritative (including inherited ARIA state and explicit roles).
         # No HTML, values, headers or personal data leave the page.
         try:
             options = self.color_options()
-            excluded = []
-            for _ in range(options.count()):
-                if deadline is not None and time.monotonic() >= deadline:
-                    return False
-                candidate = options.evaluate_all(r"""(radios, config) => {
-                const norm = s => String(s || '').trim().toLowerCase();
-                const blocked = el => el && config.tokens.some(t =>
-                    norm(el.getAttribute('class')).split(/\s+/).includes(t));
-                const visible = el => {
-                    if (!el || !el.isConnected) return false;
-                    const style = getComputedStyle(el);
-                    if (style.display === 'none' || style.visibility !== 'visible') return false;
-                    if (style.display === 'contents') {
-                        return Array.from(el.childNodes).some(child => {
-                            if (child.nodeType === 1) return visible(child);
-                            if (child.nodeType !== 3) return false;
-                            const range = el.ownerDocument.createRange();
-                            range.selectNode(child);
-                            const rect = range.getBoundingClientRect();
-                            return rect.width > 0 && rect.height > 0;
-                        });
-                    }
-                    const rect = el.getBoundingClientRect();
-                    return rect.width > 0 && rect.height > 0;
-                };
-                const inheritedAriaDisabled = radio => {
-                    // Native radios have an implicit supported ARIA role.
-                    // Explicit role handling is left to Playwright below.
-                    if (radio.getAttribute('role')) return false;
-                    for (let el = radio; el; el = el.parentElement || el.getRootNode().host) {
-                        const value = (el.getAttribute('aria-disabled') || '').toLowerCase();
-                        if (value === 'true') return true;
-                        if (value === 'false') return false;
-                    }
-                    return false;
-                };
-                return radios.findIndex((radio, index) => {
-                    if (config.excluded.includes(index)) return false;
-                    if (!radio.isConnected || radio.matches(':disabled') ||
-                        inheritedAriaDisabled(radio) ||
-                        norm(radio.getAttribute('aria-disabled')) === 'true' ||
-                        blocked(radio) || blocked(radio.parentElement)) return false;
-                    const label = radio.closest('label') || (radio.id &&
-                        Array.from(radio.ownerDocument.querySelectorAll('label')).find(l => l.htmlFor === radio.id));
-                    const variant = radio.closest('.variant-input');
-                    let control;
-                    if (['radio','native'].includes(config.strategy)) control = visible(radio) ? radio : null;
-                    else if (['variant_input','variant-container'].includes(config.strategy)) control = visible(variant) ? variant : null;
-                    else if (['associated_label','label','label_for'].includes(config.strategy)) control = label ? (visible(label) ? label : null) : visible(radio) ? radio : null;
-                    else control = visible(radio) ? visible(variant) ? variant : radio : visible(label) ? label : null;
-                    return !!control && norm(control.getAttribute('aria-disabled')) !== 'true' && !blocked(control);
-                });
-            }""", {"strategy": str(config.get("strategy") or config.get("control_strategy") or "").strip().lower(),
-                   "tokens": list(self._color_disabled_class_tokens()), "excluded": excluded})
-                if type(candidate) is not int or candidate < 0:
-                    return False
-                excluded.append(candidate)
+            candidates = self._actionable_color_indices(options, config)
+            for candidate in candidates:
                 if deadline is not None and time.monotonic() >= deadline:
                     return False
                 timeout = READINESS_SNAPSHOT_PROBE_TIMEOUT_MS if deadline is None else max(
@@ -1630,7 +1660,9 @@ class ProductPage(BasePage):
         except SizeGroupNotFoundError as exc:
             raise RuntimeError("No available normal size option to select") from exc
 
-    def select_color(self, value: Optional[str] = None) -> str:
+    def select_color(
+        self, value: Optional[str] = None, *, deadline: Optional[float] = None
+    ) -> str:
         """选择颜色。
 
         未指定 value 时优先选择第一个可见可用且未选中的颜色；
@@ -1645,8 +1677,52 @@ class ProductPage(BasePage):
         the second attempt.
         """
         self._wait_theme_ready()
-        if self._color_control_strategy() == "grouped_picker":
+        strategy = self._color_control_strategy()
+        if strategy == "grouped_picker":
             return self._select_grouped_color(value)
+        if value is not None:
+            # Already-selected colours need no click; validate availability
+            # with one atomic DOM task and one native disabled check instead
+            # of walking every associated-label protocol read.
+            config = self._color_option_control_config()
+            options = self.color_options(strategy)
+            snapshot = self._color_option_snapshot(options)
+            if snapshot is not None:
+                checked_index = next(
+                    (
+                        index
+                        for index, (option_value, checked) in enumerate(snapshot)
+                        if checked and option_value == value
+                    ),
+                    None,
+                )
+                if checked_index is not None:
+                    try:
+                        candidates = self._actionable_color_indices(options, config)
+                    except Exception as exc:
+                        category = browser_failure_category(exc)
+                        if category:
+                            raise BrowserTargetError(
+                                category, f"{category}: browser target unavailable"
+                            ) from exc
+                        candidates = []
+                    if checked_index in candidates:
+                        timeout = None if deadline is None else max(
+                            1, int(max(0, (deadline - time.monotonic()) * 1000))
+                        )
+                        try:
+                            disabled = options.nth(checked_index).is_disabled(
+                                timeout=timeout
+                            )
+                        except Exception as exc:
+                            category = browser_failure_category(exc)
+                            if category:
+                                raise BrowserTargetError(
+                                    category, f"{category}: browser target unavailable"
+                                ) from exc
+                            disabled = True
+                        if not disabled:
+                            return value
 
         last_error: Optional[Exception] = None
         for attempt in range(2):
@@ -1655,7 +1731,7 @@ class ProductPage(BasePage):
                 if requested is None:
                     requested = self.first_available_color()
                 radio = self._find_option(
-                    self.color_options(), requested,
+                    self.color_options(strategy), requested,
                     f"Color option not found: {requested}",
                 )
                 if radio.is_checked():
@@ -1691,14 +1767,59 @@ class ProductPage(BasePage):
             value = self.first_available_size()
         return self._size_resolver().select(value)
 
+    def _selected_color_dom(
+        self, strategy: str, timeout_ms: Optional[int] = None
+    ) -> Optional[str]:
+        group = self.color_group(strategy=strategy)
+        selector = self._color_option_selector(strategy)
+        return group.evaluate(
+            r"""(root, selector) => {
+                const radios = Array.from(root.querySelectorAll(selector));
+                for (const el of radios) {
+                    if (!el.checked) continue;
+                    let value = (el.getAttribute('value') || '').trim();
+                    if (!value) {
+                        const label = el.closest('label');
+                        if (label && label.textContent) value = label.textContent.trim();
+                        else if (el.parentElement) value = el.parentElement.textContent.trim();
+                    }
+                    if (value) return value;
+                }
+                return null;
+            }""",
+            selector,
+            timeout=timeout_ms,
+        )
+
     def get_selected_color(self, *, deadline: Optional[float] = None) -> Optional[str]:
         """返回当前选中的颜色值（radio.checked 或 grouped choice is-selected）。"""
-        if self._color_control_strategy() == "grouped_picker":
+        strategy = self._color_control_strategy()
+        if strategy == "grouped_picker":
             return self._grouped_selected_value()
-        for i in range(self.color_options().count()):
+        if deadline is None:
+            snapshot = self._color_option_snapshot(self.color_options(strategy))
+            if snapshot is not None:
+                for value, checked in snapshot:
+                    if checked and value:
+                        return value
+                return None
+        else:
+            if time.monotonic() >= deadline:
+                return None
+            timeout_ms = max(1, int(max(0, (deadline - time.monotonic()) * 1000)))
+            try:
+                return self._selected_color_dom(strategy, timeout_ms)
+            except Exception as exc:
+                category = browser_failure_category(exc)
+                if category:
+                    raise BrowserTargetError(
+                        category, f"{category}: browser target unavailable"
+                    ) from exc
+                return None
+        for i in range(self.color_options(strategy).count()):
             if deadline is not None and time.monotonic() >= deadline:
                 return None
-            radio = self.color_options().nth(i)
+            radio = self.color_options(strategy).nth(i)
             timeout = None if deadline is None else max(1, min(250, int((deadline - time.monotonic()) * 1000)))
             if radio.is_checked(timeout=timeout):
                 return self._radio_value(radio, timeout_ms=timeout) or None
@@ -1713,7 +1834,7 @@ class ProductPage(BasePage):
 
     # ------------------------------------------------------- variant selection
     VARIANT_SELECTION_TIMEOUT_MS = 45_000
-    VARIANT_COMBINATION_PROBE_MS = 5_000
+    VARIANT_COMBINATION_PROBE_MS = 15_000
     VARIANT_SIZE_GROUP_WAIT_MS = 5_000
     MAX_VARIANT_ATTEMPTS = 64
     MAX_VARIANT_COLORS = 24
@@ -1859,10 +1980,11 @@ class ProductPage(BasePage):
             values = [selected_value] + [value for value in values if value != selected_value]
         return values
 
-    def _color_option_snapshot(self) -> Optional[list[tuple[str, bool]]]:
+    def _color_option_snapshot(self, options=None) -> Optional[list[tuple[str, bool]]]:
         """Read color values/checked state for every radio in one DOM task."""
         try:
-            raw = self.color_options().evaluate_all(r"""els => els.map(el => {
+            locator = options if options is not None else self.color_options()
+            raw = locator.evaluate_all(r"""els => els.map(el => {
                 const attribute = el.getAttribute('value');
                 let value = attribute && attribute.trim() ? attribute.trim() : '';
                 if (!value) {
@@ -1885,11 +2007,14 @@ class ProductPage(BasePage):
             )
         return entries
 
-    def _iter_available_color_values(self, limit: Optional[int] = None):
-        """Yield available colors lazily so the first candidate needs one probe."""
+    def _iter_available_color_values(
+        self, limit: Optional[int] = None, *, deadline: Optional[float] = None
+    ):
+        """Yield available colors lazily with one atomic probe per candidate wave."""
         if limit is not None and limit <= 0:
             return
-        if self._color_control_strategy() == "grouped_picker":
+        strategy = self._color_control_strategy()
+        if strategy == "grouped_picker":
             values = self._grouped_available_colors()
             if limit is not None:
                 values = values[:limit]
@@ -1899,12 +2024,13 @@ class ProductPage(BasePage):
         yielded: list[str] = []
         config = self._color_option_control_config()
         while limit is None or len(yielded) < limit:
-            snapshot = self._color_option_snapshot()
+            if deadline is not None and time.monotonic() >= deadline:
+                return
+            options = self.color_options(strategy)
+            snapshot = self._color_option_snapshot(options)
             if snapshot is None:
                 try:
-                    available = self.available_options(
-                        self.color_options(), config
-                    )
+                    available = self.available_options(options, config)
                 except (PlaywrightTimeoutError, RuntimeError, LookupError):
                     available = []
                 selected_values: list[str] = []
@@ -1940,20 +2066,35 @@ class ProductPage(BasePage):
                 order = [checked_index] + [
                     i for i in range(len(snapshot)) if i != checked_index
                 ]
-            options = self.color_options()
+            try:
+                candidates = self._actionable_color_indices(options, config)
+            except Exception as exc:
+                category = browser_failure_category(exc)
+                if category:
+                    raise BrowserTargetError(
+                        category, f"{category}: browser target unavailable"
+                    ) from exc
+                return
+            candidate_set = set(candidates)
             found: Optional[str] = None
             for index in order:
                 value = snapshot[index][0]
-                if not value or value in yielded:
+                if not value or value in yielded or index not in candidate_set:
                     continue
+                if deadline is not None and time.monotonic() >= deadline:
+                    return
+                timeout = None if deadline is None else max(
+                    1, int(max(0, (deadline - time.monotonic()) * 1000))
+                )
                 try:
-                    radio = options.nth(index)
-                    control = self._color_option_control_if_available(
-                        radio, config, timeout_ms=None
-                    )
-                except Exception:
-                    control = None
-                if control is None:
+                    if options.nth(index).is_disabled(timeout=timeout):
+                        continue
+                except Exception as exc:
+                    category = browser_failure_category(exc)
+                    if category:
+                        raise BrowserTargetError(
+                            category, f"{category}: browser target unavailable"
+                        ) from exc
                     continue
                 found = value
                 break
@@ -1965,31 +2106,21 @@ class ProductPage(BasePage):
     def _available_color_values(self) -> list[str]:
         return list(self._iter_available_color_values())
 
-    def _available_size_values(self, deadline: float) -> list[str]:
+    def _iter_available_size_values(self, deadline: float):
         resolver = self._size_resolver()
-        wait_deadline = min(deadline, time.monotonic() + self.VARIANT_SIZE_GROUP_WAIT_MS / 1000.0)
-        while True:
-            try:
-                group = resolver.detect()
-            except (PlaywrightTimeoutError, RuntimeError, LookupError):
-                group = None
-            if group is not None:
-                try:
-                    options = resolver.normal_available_options()
-                except (SizeGroupNotFoundError, PlaywrightTimeoutError, RuntimeError, LookupError):
-                    return []
-                values: list[str] = []
-                for option in options:
-                    value = str(option.value or "").strip()
-                    if value and value not in values:
-                        values.append(value)
-                return values
-            if time.monotonic() >= wait_deadline:
-                return []
-            try:
-                self.page.wait_for_timeout(50)
-            except Exception:
-                return []
+        try:
+            for value in resolver.iter_normal_available_values(
+                deadline=deadline,
+                wait_timeout_ms=self.VARIANT_SIZE_GROUP_WAIT_MS,
+            ):
+                yield value
+        except BrowserTargetError:
+            raise
+        except (PlaywrightTimeoutError, RuntimeError, LookupError):
+            return
+
+    def _available_size_values(self, deadline: float) -> list[str]:
+        return list(self._iter_available_size_values(deadline))
 
     @staticmethod
     def _bounded_conditions(error: Exception, readiness_report: Optional[dict]) -> list[str]:
@@ -2043,14 +2174,16 @@ class ProductPage(BasePage):
         }
         self.last_variant_selection_report = report
 
-        colors = self._iter_available_color_values(self.MAX_VARIANT_COLORS)
+        colors = self._iter_available_color_values(
+            self.MAX_VARIANT_COLORS, deadline=deadline
+        )
         attempts = 0
         for color_index, color in enumerate(colors):
             if time.monotonic() >= deadline or attempts >= self.MAX_VARIANT_ATTEMPTS:
                 break
             report["colors_considered"] += 1
             try:
-                selected_color = self.select_color(color)
+                selected_color = self.select_color(color, deadline=deadline)
             except (PlaywrightTimeoutError, RuntimeError, LookupError) as exc:
                 report["attempts"].append(
                     {
@@ -2062,8 +2195,9 @@ class ProductPage(BasePage):
                 continue
             except PurchaseAreaReadinessError:
                 raise
-            sizes = self._available_size_values(deadline)
-            if not sizes:
+            try:
+                sizes = self._iter_available_size_values(deadline)
+            except (PlaywrightTimeoutError, RuntimeError, LookupError):
                 report["attempts"].append(
                     {
                         "color_index": color_index + 1,
@@ -2072,7 +2206,9 @@ class ProductPage(BasePage):
                     }
                 )
                 continue
+            saw_size = False
             for size_index, size in enumerate(sizes):
+                saw_size = True
                 if time.monotonic() >= deadline or attempts >= self.MAX_VARIANT_ATTEMPTS:
                     break
                 attempts += 1
@@ -2119,6 +2255,15 @@ class ProductPage(BasePage):
                 }
                 report["elapsed_ms"] = int((time.monotonic() - started) * 1000)
                 return selected_color, selected_size
+            if not saw_size:
+                report["attempts"].append(
+                    {
+                        "color_index": color_index + 1,
+                        "size_index": 0,
+                        "failing_conditions": ["no_available_size"],
+                    }
+                )
+                continue
 
         report["elapsed_ms"] = int((time.monotonic() - started) * 1000)
         report["attempts"] = report["attempts"][: self.MAX_VARIANT_ATTEMPTS]

@@ -5,10 +5,11 @@ from __future__ import annotations
 import time
 
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Locator, sync_playwright
 
 from flows.shopping_flow import FlowError, ShoppingFlow
 from pages.product_page import NoPurchasableVariantError, ProductPage
+from pages.size_option_resolver import SizeOptionResolver
 from utils.case_policy import failure_layer_for
 
 
@@ -176,6 +177,78 @@ def test_lazy_color_discovery_stops_at_first_purchasable_candidate(page, monkeyp
     # Discovery and _find_option only probe the first candidate instead of
     # enumerating all 30 colors twice before selecting the first pair.
     assert calls["count"] <= 3
+
+
+def test_color_discovery_uses_atomic_probe_instead_of_control_chain(page, monkeypatch):
+    page.set_content(_markup(colors=["Blue"], sizes=["S"], behavior="none"))
+    product = ProductPage(page, _config(), "desktop")
+    monkeypatch.setattr(
+        ProductPage,
+        "_color_option_control_if_available",
+        lambda *args, **kwargs: pytest.fail(
+            "lazy color discovery must not walk the per-attribute control chain"
+        ),
+    )
+
+    assert list(product._iter_available_color_values(limit=1)) == ["Blue"]
+
+
+def test_select_purchasable_variant_avoids_full_option_native_scans(page, monkeypatch):
+    page.set_content(
+        _markup(colors=["Blue"], sizes=["S", "M", "L"], behavior="none")
+    )
+    calls = {"options_for": 0}
+    original = SizeOptionResolver._options_for
+
+    def counted(self, group):
+        calls["options_for"] += 1
+        return original(self, group)
+
+    monkeypatch.setattr(SizeOptionResolver, "_options_for", counted)
+    product = ProductPage(page, _config(), "desktop")
+
+    assert product.select_purchasable_variant() == ("Blue", "S")
+    assert calls["options_for"] == 0
+
+
+def test_selection_snapshot_native_checks_only_requested_size(page, monkeypatch):
+    page.set_content(
+        _markup(colors=["Blue"], sizes=["S", "M", "L"], behavior="none")
+    )
+    product = ProductPage(page, _config(), "desktop")
+    resolver = product._size_resolver()
+    calls = []
+    original = Locator.is_disabled
+
+    def spy(self, *, timeout=None):
+        calls.append(str(self))
+        return original(self, timeout=timeout)
+
+    monkeypatch.setattr(Locator, "is_disabled", spy)
+    state, options = resolver._selection_snapshot("M")
+
+    assert state["target_option_present_current_dom"] is True
+    assert state["target_option_available_current_dom"] is True
+    assert [option.value for option in options] == ["S", "M", "L"]
+    assert len(calls) == 1
+
+
+def test_purchasable_variant_combination_probe_tolerates_slow_readiness(
+    page, monkeypatch
+):
+    page.set_content(_markup(colors=["Blue"], sizes=["S"], behavior="none"))
+    product = ProductPage(page, _config(), "desktop")
+    seen = []
+    original = ProductPage.wait_purchase_ready
+
+    def spy(self, *args, **kwargs):
+        seen.append(kwargs.get("timeout_ms"))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ProductPage, "wait_purchase_ready", spy)
+
+    assert product.select_purchasable_variant() == ("Blue", "S")
+    assert seen and seen[0] >= 15_000
 
 
 def test_grouped_picker_selection_closes_overlay_before_size_click(page):

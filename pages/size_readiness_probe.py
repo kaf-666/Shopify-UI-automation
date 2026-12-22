@@ -95,7 +95,7 @@ SIZE_READINESS_DOM = r"""(purchases, args) => {
                 else control=visible(radio) ? radio : visible(label) ? label : null;
                 if (!control || radio.matches(':disabled') || norm(radio.getAttribute('aria-disabled'))==='true' ||
                     blocked(radio) || blocked(radio.parentElement) || norm(control.getAttribute('aria-disabled'))==='true' || blocked(control)) continue;
-                candidates.push({index:ri,custom:isCustom});
+                candidates.push({index:ri,custom:isCustom,value:value});
             }
             if (state.custom_size_present) state.custom_measurement_model=args.custom_model;
             return {state,candidates,model_index:mi,group_index:gi};

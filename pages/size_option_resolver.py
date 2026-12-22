@@ -28,6 +28,7 @@ SIZE_SELECTION_SETTLE_MS = 100
 SIZE_SELECTION_MAX_ATTEMPTS = 2
 SIZE_READINESS_PROBE_TIMEOUT_MS = 50
 SIZE_READINESS_NATIVE_TIMEOUT_MS = 250
+SIZE_SELECTION_PROBE_TIMEOUT_MS = 30_000
 
 
 class SizeGroupNotFoundError(LookupError):
@@ -479,28 +480,35 @@ class SizeOptionResolver:
             )
         return options
 
-    def _options_for(self, group: SizeGroup) -> list[SizeOption]:
-        """Read every option in one DOM task; native disabled checks stay authoritative."""
+    def _group_options_probe(self, group: SizeGroup, timeout_ms=None):
         browser = self.page.context.browser
-        try:
-            probe = group.locator.evaluate(
-                SIZE_OPTIONS_DOM,
-                {
-                    "config": group.config,
-                    "webkit": browser is not None
-                    and browser.browser_type.name == "webkit",
-                },
-            )
-        except Exception:
-            return self._options_for_legacy(group)
-        if not isinstance(probe, list):
-            return self._options_for_legacy(group)
+        args = {
+            "config": group.config,
+            "webkit": browser is not None
+            and browser.browser_type.name == "webkit",
+        }
+        if timeout_ms is None:
+            return group.locator.evaluate(SIZE_OPTIONS_DOM, args)
+        return group.locator.evaluate(
+            SIZE_OPTIONS_DOM, args, timeout=max(1, int(timeout_ms))
+        )
+
+    def _options_from_probe(
+        self,
+        group: SizeGroup,
+        probe,
+        *,
+        native_check: str = "all",
+        requested_value: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
+    ) -> Optional[list[SizeOption]]:
+        """Build options from one DOM task; optionally limit native checks."""
         radios = group.locator.locator(group.option_selector)
         custom_marker = self._normalized(group.custom_size_value)
         options = []
         for item in probe:
             if not isinstance(item, dict):
-                return self._options_for_legacy(group)
+                return None
             try:
                 index = int(item.get("index"))
             except Exception:
@@ -525,9 +533,13 @@ class SizeOptionResolver:
                         f'label[for="{escaped_id}"]'
                     ).first
             available = bool(item.get("available"))
-            if available:
+            verify_native = available and (
+                native_check == "all"
+                or (native_check == "requested" and value == requested_value)
+            )
+            if verify_native:
                 try:
-                    if radio.is_disabled(timeout=None):
+                    if radio.is_disabled(timeout=timeout_ms):
                         available = False
                 except Exception:
                     available = False
@@ -545,6 +557,19 @@ class SizeOptionResolver:
             )
         return options
 
+    def _options_for(self, group: SizeGroup) -> list[SizeOption]:
+        """Read every option in one DOM task; native disabled checks stay authoritative."""
+        try:
+            probe = self._group_options_probe(group)
+        except Exception:
+            return self._options_for_legacy(group)
+        if not isinstance(probe, list):
+            return self._options_for_legacy(group)
+        options = self._options_from_probe(group, probe)
+        if options is None:
+            return self._options_for_legacy(group)
+        return options
+
     def options(self) -> list[SizeOption]:
         """实时返回当前组的全部非空选项，包括不可用与 Custom Size。"""
         return self._options_for(self.require_group())
@@ -555,6 +580,93 @@ class SizeOptionResolver:
 
     def normal_available_options(self) -> list[SizeOption]:
         return [option for option in self.available_options() if not option.custom_size]
+
+    def iter_normal_available_values(
+        self,
+        *,
+        deadline: Optional[float] = None,
+        wait_timeout_ms: int = SIZE_SELECTION_CONVERGENCE_TIMEOUT_MS,
+    ):
+        """Yield normal available size values lazily from one semantic probe."""
+        models = self._readiness_models()
+        if not models:
+            return
+        wait_deadline = time.monotonic() + max(0, wait_timeout_ms) / 1000
+        if deadline is not None:
+            wait_deadline = min(wait_deadline, deadline)
+        probe = None
+        while True:
+            if self._deadline_exhausted(deadline):
+                return
+            remaining_ms = max(1, int((wait_deadline - time.monotonic()) * 1000))
+            timeout_ms = remaining_ms
+            if deadline is not None:
+                timeout_ms = max(1, int((min(deadline, wait_deadline) - time.monotonic()) * 1000))
+            try:
+                probe = self._readiness_probe(timeout_ms)
+            except Exception as exc:
+                category = browser_failure_category(exc)
+                if category:
+                    raise BrowserTargetError(
+                        category, f"{category}: browser target unavailable"
+                    ) from exc
+                probe = None
+            if (
+                isinstance(probe, dict)
+                and isinstance(probe.get("state"), dict)
+                and probe["state"].get("size_group_detected")
+            ):
+                break
+            if time.monotonic() >= wait_deadline:
+                return
+            try:
+                remaining = max(1, int((wait_deadline - time.monotonic()) * 1000))
+                self.page.wait_for_timeout(
+                    min(SIZE_SELECTION_POLL_INTERVAL_MS, remaining)
+                )
+            except Exception:
+                return
+        model_index = probe.get("model_index")
+        group_index = probe.get("group_index")
+        if (
+            not isinstance(model_index, int)
+            or not isinstance(group_index, int)
+            or model_index < 0
+            or model_index >= len(models)
+        ):
+            return
+        config = models[model_index]
+        group = self.page.locator(config["group_selector"]).nth(group_index)
+        option_selector = str(config.get("option_selector") or "")
+        seen_values: set[str] = set()
+        for candidate in probe.get("candidates") or []:
+            if not isinstance(candidate, dict) or candidate.get("custom"):
+                continue
+            value = str(candidate.get("value") or "").strip()
+            if not value:
+                continue
+            if self._deadline_exhausted(deadline):
+                return
+            try:
+                index = int(candidate.get("index"))
+            except Exception:
+                continue
+            radio = group.locator(option_selector).nth(index)
+            timeout_ms = None if deadline is None else max(
+                1, int(max(0, (deadline - time.monotonic()) * 1000))
+            )
+            try:
+                disabled = radio.is_disabled(timeout=timeout_ms)
+            except Exception as exc:
+                category = browser_failure_category(exc)
+                if category:
+                    raise BrowserTargetError(
+                        category, f"{category}: browser target unavailable"
+                    ) from exc
+                continue
+            if not disabled and value not in seen_values:
+                seen_values.add(value)
+                yield value
 
     @staticmethod
     def _empty_readiness(status):
@@ -569,7 +681,7 @@ class SizeOptionResolver:
         return [m for m in self._model_configs()
                 if m.get("id") and m.get("group_selector") and m.get("option_selector")]
 
-    def _readiness_dom(self):
+    def _readiness_probe(self, timeout_ms: int):
         browser = self.page.context.browser
         args = {
             "models": self._readiness_models(),
@@ -580,17 +692,20 @@ class SizeOptionResolver:
         purchase = self.purchase_area_factory()
         evaluate = getattr(purchase, "evaluate", None)
         if callable(evaluate):
-            timeout = int(getattr(
-                self, "_readiness_dom_timeout_ms", SIZE_READINESS_NATIVE_TIMEOUT_MS
-            ))
             # Locator.evaluate carries a timeout; evaluate_all does not and can
             # hang indefinitely if a WebKit page target stops responding.
             return evaluate(
                 "(purchase, payload) => (" + SIZE_READINESS_DOM + ")([purchase], payload)",
                 args,
-                timeout=max(1, timeout),
+                timeout=max(1, int(timeout_ms)),
             )
         return purchase.evaluate_all(SIZE_READINESS_DOM, args)
+
+    def _readiness_dom(self):
+        timeout = int(getattr(
+            self, "_readiness_dom_timeout_ms", SIZE_READINESS_NATIVE_TIMEOUT_MS
+        ))
+        return self._readiness_probe(timeout)
 
     def readiness_snapshot(self, deadline: Optional[float] = None) -> dict:
         """Read metadata in one DOM task, then verify native disabled semantics.
@@ -683,15 +798,80 @@ class SizeOptionResolver:
                            f"model={options[0].model if options else 'UNKNOWN'} "
                            f"option_total={len(options)} available_count={sum(o.available for o in options)}")
 
-    def _current_selection_state(self, requested_value: str) -> dict[str, Any]:
-        """Read selection metadata from the current DOM only.
+    def _selection_timeout_ms(self, deadline: Optional[float] = None) -> int:
+        if deadline is None:
+            return SIZE_SELECTION_PROBE_TIMEOUT_MS
+        return max(1, int(max(0, (deadline - time.monotonic()) * 1000)))
 
-        This helper deliberately returns aggregate state instead of exposing
-        markup or locator details.  A theme may replace the complete size
-        group between any two reads, so callers treat every result as a
-        snapshot and re-detect on the next poll.
-        """
-        state: dict[str, Any] = {
+    def _selection_probe(self, deadline: Optional[float] = None) -> Optional[dict]:
+        """Resolve the current size group and option metadata with two DOM tasks."""
+        if self._deadline_exhausted(deadline):
+            return None
+        models = self._readiness_models()
+        if not models:
+            return None
+        timeout_ms = self._selection_timeout_ms(deadline)
+        try:
+            readiness = self._readiness_probe(timeout_ms)
+        except Exception as exc:
+            category = browser_failure_category(exc)
+            if category:
+                raise BrowserTargetError(
+                    category, f"{category}: browser target unavailable"
+                ) from exc
+            return None
+        if not isinstance(readiness, dict):
+            return None
+        state = readiness.get("state")
+        if not isinstance(state, dict):
+            return None
+        if not state.get("size_group_detected"):
+            return {"state": state, "group": None, "options_raw": None}
+        model_index = readiness.get("model_index")
+        group_index = readiness.get("group_index")
+        if (
+            not isinstance(model_index, int)
+            or not isinstance(group_index, int)
+            or model_index < 0
+            or model_index >= len(models)
+        ):
+            return None
+        config = models[model_index]
+        group = self.page.locator(config["group_selector"]).nth(group_index)
+        size_group = SizeGroup(
+            model=str(config.get("id") or ""),
+            locator=group,
+            option_selector=str(config.get("option_selector") or ""),
+            disabled_class_tokens=tuple(
+                self._normalized(token)
+                for token in (config.get("disabled_class_tokens") or [])
+                if self._normalized(token)
+            ),
+            custom_size_value=str(
+                config.get("custom_size_value")
+                or self._custom_measurement_config().get("trigger_value")
+                or DEFAULT_FREE_SIZE_MARKER
+            ),
+            config=config,
+        )
+        timeout_ms = self._selection_timeout_ms(deadline)
+        try:
+            raw = self._group_options_probe(size_group, timeout_ms=timeout_ms)
+        except Exception as exc:
+            category = browser_failure_category(exc)
+            if category:
+                raise BrowserTargetError(
+                    category, f"{category}: browser target unavailable"
+                ) from exc
+            raw = None
+        return {
+            "state": state,
+            "group": size_group,
+            "options_raw": raw,
+        }
+
+    def _empty_selection_state(self) -> dict[str, Any]:
+        return {
             "model": None,
             "candidate_group_count": 0,
             "option_total": 0,
@@ -701,41 +881,80 @@ class SizeOptionResolver:
             "target_option_available_current_dom": False,
             "group_present": False,
         }
-        try:
-            state["candidate_group_count"] = self.candidate_group_count()
-        except Exception:
-            pass
 
-        try:
-            group = self.detect()
-            if group is None:
-                return state
-            state["group_present"] = True
-            state["model"] = group.model
-            options = self._options_for(group)
-            state["option_total"] = len(options)
-            state["available_count"] = sum(option.available for option in options)
-            state["selected_current_dom"] = next(
-                (option.value for option in options if option.selected), None
+    def _selection_snapshot(
+        self,
+        requested_value: str,
+        deadline: Optional[float] = None,
+    ) -> tuple[dict[str, Any], list[SizeOption]]:
+        """Read selection metadata with one semantic DOM probe and one native check."""
+        state = self._empty_selection_state()
+        probe = self._selection_probe(deadline)
+        if not isinstance(probe, dict):
+            return state, []
+        readiness_state = probe.get("state") or {}
+        state["candidate_group_count"] = int(
+            readiness_state.get("candidate_group_count") or 0
+        )
+        group = probe.get("group")
+        if group is None:
+            return state, []
+        raw = probe.get("options_raw")
+        options = None
+        if isinstance(raw, list):
+            timeout_ms = None if deadline is None else self._selection_timeout_ms(deadline)
+            options = self._options_from_probe(
+                group,
+                raw,
+                native_check="requested",
+                requested_value=requested_value,
+                timeout_ms=timeout_ms,
             )
-            target = next(
-                (option for option in options if option.value == requested_value),
-                None,
-            )
-            state["target_option_present_current_dom"] = target is not None
-            state["target_option_available_current_dom"] = bool(
-                target is not None and target.available
-            )
-        except Exception:
-            # A transient detach during a theme replacement is a normal
-            # bounded-poll condition.  Keep the last safe aggregate shape.
-            pass
+        if options is None:
+            try:
+                options = self._options_for(group)
+            except Exception:
+                return state, []
+        state["group_present"] = True
+        state["model"] = group.model
+        state["option_total"] = len(options)
+        state["available_count"] = sum(
+            1 for option in options if option.available
+        )
+        state["selected_current_dom"] = next(
+            (option.value for option in options if option.selected), None
+        )
+        target = next(
+            (option for option in options if option.value == requested_value),
+            None,
+        )
+        state["target_option_present_current_dom"] = target is not None
+        state["target_option_available_current_dom"] = bool(
+            target is not None and target.available
+        )
+        return state, options
+
+    def _current_selection_state(
+        self, requested_value: str, deadline: Optional[float] = None
+    ) -> dict[str, Any]:
+        """Read selection metadata from the current DOM only.
+
+        This helper deliberately returns aggregate state instead of exposing
+        markup or locator details.  A theme may replace the complete size
+        group between any two reads, so callers treat every result as a
+        snapshot and re-detect on the next poll.
+        """
+        state, _options = self._selection_snapshot(
+            requested_value, deadline=deadline
+        )
         return state
 
-    def _current_selectable_option(self, value: str) -> Optional[SizeOption]:
+    def _current_selectable_option(
+        self, value: str, deadline: Optional[float] = None
+    ) -> Optional[SizeOption]:
         """Return the requested option after re-parsing the current DOM."""
         try:
-            options = self.options()
+            _state, options = self._selection_snapshot(value, deadline=deadline)
         except Exception:
             return None
         for option in options:
@@ -745,7 +964,14 @@ class SizeOptionResolver:
                 raise RuntimeError(
                     "Automatic Free Custom Size selection is not allowed"
                 )
-            if option.available and self._actionable_control(option.control_locator):
+            timeout_ms = None
+            if deadline is not None:
+                timeout_ms = max(
+                    1, int(max(0, (deadline - time.monotonic()) * 1000))
+                )
+            if option.available and self._actionable_control(
+                option.control_locator, timeout_ms=timeout_ms
+            ):
                 return option
             return None
         return None
@@ -756,7 +982,7 @@ class SizeOptionResolver:
         """Boundedly wait for a fresh, actionable requested option."""
         deadline = time.monotonic() + max(0, timeout_ms) / 1000
         while True:
-            option = self._current_selectable_option(value)
+            option = self._current_selectable_option(value, deadline=deadline)
             if option is not None:
                 return option
             if time.monotonic() >= deadline:
@@ -806,7 +1032,7 @@ class SizeOptionResolver:
         final_state: dict[str, Any] = {}
 
         while True:
-            state = self._current_selection_state(value)
+            state = self._current_selection_state(value, deadline=deadline)
             final_state = state
             self._merge_selection_state(diagnostics, state)
 
@@ -931,8 +1157,7 @@ class SizeOptionResolver:
 
     def select(self, value: str) -> str:
         selection_started = time.monotonic()
-        initial_state = self._current_selection_state(value)
-        initial_options = self.options()
+        initial_state, initial_options = self._selection_snapshot(value)
         requested = next(
             (option for option in initial_options if option.value == value), None
         )
@@ -1020,8 +1245,28 @@ class SizeOptionResolver:
         if deadline is not None:
             if self._deadline_exhausted(deadline):
                 return None
-            probe = self._readiness_dom()
+            self._readiness_dom_timeout_ms = self._selection_timeout_ms(deadline)
+            try:
+                probe = self._readiness_dom()
+            except Exception as exc:
+                category = browser_failure_category(exc)
+                if category:
+                    raise BrowserTargetError(
+                        category, f"{category}: browser target unavailable"
+                    ) from exc
+                return None
             return None if self._deadline_exhausted(deadline) else probe["state"]["selected_size"]
+        try:
+            probe = self._readiness_probe(SIZE_SELECTION_PROBE_TIMEOUT_MS)
+            state = probe.get("state") if isinstance(probe, dict) else None
+            if isinstance(state, dict) and state.get("size_group_detected"):
+                return state.get("selected_size")
+        except Exception as exc:
+            category = browser_failure_category(exc)
+            if category:
+                raise BrowserTargetError(
+                    category, f"{category}: browser target unavailable"
+                ) from exc
         for option in self.options():
             if option.selected:
                 return option.value
