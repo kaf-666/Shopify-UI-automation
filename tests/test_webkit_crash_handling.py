@@ -143,6 +143,41 @@ def test_readiness_attachment_wait_allows_slow_webkit_renderer():
     assert root.wait_calls[0][1] >= 1_000
 
 
+def test_color_readiness_native_probe_allows_slow_webkit_renderer():
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    class _SlowDisableRadio:
+        def __init__(self):
+            self.timeouts = []
+
+        def is_disabled(self, *, timeout=None):
+            self.timeouts.append(timeout)
+            if timeout is None or timeout < 1_000:
+                raise PlaywrightTimeoutError("renderer busy")
+            return False
+
+    radio = _SlowDisableRadio()
+
+    class _Options:
+        def count(self):
+            return 1
+
+        def evaluate_all(self, script, config):
+            return 0
+
+        def nth(self, index):
+            return radio
+
+    product = object.__new__(ProductPage)
+    product.color_options = lambda: _Options()
+    product._color_option_control_config = lambda: {}
+    product._color_control_strategy = lambda: "associated_label"
+    deadline = time.monotonic() + 30
+
+    assert product.has_actionable_color(deadline=deadline) is True
+    assert radio.timeouts and radio.timeouts[0] >= 1_000
+
+
 def test_readiness_propagates_browser_target_closed_instead_of_reporting_app_failure():
     error = _TargetClosedError("Target page, context or browser has been closed")
     product, *_ = _readiness_product(root_error=error)
