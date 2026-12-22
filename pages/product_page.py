@@ -896,7 +896,7 @@ class ProductPage(BasePage):
                 if deadline is not None and time.monotonic() >= deadline:
                     return False
                 timeout = READINESS_SNAPSHOT_PROBE_TIMEOUT_MS if deadline is None else max(
-                    1, min(READINESS_SNAPSHOT_PROBE_TIMEOUT_MS, int((deadline - time.monotonic()) * 1000)))
+                    1, int(max(0, (deadline - time.monotonic()) * 1000)))
                 if not options.nth(candidate).is_disabled(timeout=timeout):
                     return True
             return False
