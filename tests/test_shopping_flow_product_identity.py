@@ -69,3 +69,49 @@ def test_parenthetical_identifier_does_not_hide_a_different_checkout_title() -> 
         "A-Line/Princess V-Neck Floor-Length Different Bride",
         pdp_url=f"https://shop.example{PRODUCT_PATH}",
     ) is None
+
+
+def test_trailing_sku_suffix_matches_only_when_product_handle_confirms_it() -> None:
+    pdp_title = (
+        "MONDRESSY A-Line/Princess Strapless Sleeveless Chiffon Floor-Length "
+        "Wedding Guest Dresses With Scarf Pleated Formal Dresses MON8041544"
+    )
+    stored_title = (
+        "MONDRESSY A-Line/Princess Strapless Sleeveless Chiffon Floor-Length "
+        "Wedding Guest Dresses with Scarf Pleated Formal Dresses MON8041544"
+    )
+    checkout_title = (
+        "A-Line/Princess Strapless Sleeveless Chiffon Floor-Length "
+        "Wedding Guest Dresses with Scarf Pleated Formal Dresses"
+    )
+    product_path = (
+        "/products/a-line-princess-strapless-sleeveless-chiffon-floor-length-"
+        "wedding-guest-dresses-with-scarf-pleated-formal-dresses-mon8041544"
+    )
+
+    assert product_match_basis(
+        pdp_title,
+        checkout_title,
+        pdp_url=f"https://mondressy.com{product_path}",
+        pdp_title_stored=stored_title,
+    ) == "PATH_CONFIRMED_TITLE_SUFFIX"
+    assert product_match_basis(
+        pdp_title,
+        checkout_title,
+        pdp_url="https://mondressy.com/products/same-title-different-sku-mon8041545",
+        pdp_title_stored=stored_title,
+    ) is None
+    assert product_match_basis(
+        pdp_title.replace("Scarf", "Lace"),
+        checkout_title,
+        pdp_url=f"https://mondressy.com{product_path}",
+        pdp_title_stored=stored_title.replace("Scarf", "Lace"),
+    ) is None
+
+
+def test_trailing_non_sku_word_cannot_authorize_title_truncation() -> None:
+    assert product_match_basis(
+        "Brand Formal Dresses",
+        "Brand Formal",
+        pdp_url="https://shop.example/products/brand-formal-dresses",
+    ) is None

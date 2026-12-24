@@ -120,11 +120,27 @@ def checkout_variant_matches(variant: str, color: str, size: str) -> tuple[bool,
     # "BlackSize: US00Discount codeFIRST ORDER 10% OFF (-$19.29)".
     # Insert boundaries only before the fixed labels, then remove discount
     # metadata; the actual option values still have to match completely.
-    # Use the capital-S label only: a lowercase "Oversize:" is not a Size label.
+    # Use the capital-S/C labels only: a lowercase "Oversize:" is not a Size label.
     text = re.sub(r"(?<=\S)(?=Size\s*:)", " ", text)
+    text = re.sub(r"(?<=\S)(?=Color\s*:)", " ", text)
     text = re.sub(r"(?<=\S)(?=discount\s+code)", " ", text, flags=re.IGNORECASE)
     text = normalize(_CHECKOUT_DISCOUNT_METADATA.sub(" ", text))
     expected_color, expected_size = normalize(color), normalize(size)
+    # Plugin-property line items can prepend the native variant subtitle:
+    # "Emerald Color: Emerald Size: 2". The explicit Color property is
+    # authoritative, but both complete values must still match exactly.
+    color_parts = re.split(r"\s*color\s*:\s*", text, maxsplit=1, flags=re.IGNORECASE)
+    if len(color_parts) == 2:
+        size_parts = re.split(
+            r"\s*size\s*:\s*", color_parts[1], maxsplit=1, flags=re.IGNORECASE
+        )
+        if len(size_parts) != 2:
+            return False, False
+        actual_color = normalize(size_parts[0])
+        actual_size = normalize(size_parts[1])
+        color_ok = bool(expected_color) and actual_color.casefold() == expected_color.casefold()
+        size_ok = bool(expected_size) and actual_size.casefold() == expected_size.casefold()
+        return (color_ok, size_ok if color_ok else False)
     parts = re.split(r"\s+size\s*:\s*", text, maxsplit=1, flags=re.IGNORECASE)
     if len(parts) != 2:
         parts = re.split(r"\s+/\s+", text, maxsplit=1)

@@ -26,6 +26,16 @@ from tests.website_smoke_v1_cases import checkout_variant_matches
     ("Black Size: 16 Discount code MON10 (-$15.99)", "Black", "16W", (True, False)),
     ("Black Size: 2 Discount code MON10 (-$15.99) extra", "Black", "2", (True, False)),
     ("Black Size: 2 (-$15.99)", "Black", "2", (True, False)),
+    ("Emerald Color: Emerald Size: 2 Discount code MON10 (-$14.59)",
+     "Emerald", "2", (True, True)),
+    ("EmeraldColor: EmeraldSize: 2Discount code MON10 (-$14.59)",
+     "Emerald", "2", (True, True)),
+    ("Emerald Color: Emerald Size: 2 Discount code MON10 (-$14.59)",
+     "Black", "2", (False, False)),
+    ("Emerald Color: Emerald Size: 2 Discount code MON10 (-$14.59)",
+     "Emerald", "4", (True, False)),
+    ("Emerald Color: Black Size: 2", "Black", "2", (True, True)),
+    ("Emerald Color: Emerald", "Emerald", "2", (False, False)),
 ])
 def test_checkout_option_values_are_compared_as_complete_values(variant, color, size, expected):
     assert checkout_variant_matches(variant, color, size) == expected

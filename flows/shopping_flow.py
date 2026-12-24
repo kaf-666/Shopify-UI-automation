@@ -104,6 +104,24 @@ def product_match_basis(
         title_without_identifier = normalized_title[: match.start()].rstrip()
         if title_without_identifier == normalize(cart_title):
             return "PATH_CONFIRMED_TITLE_SUFFIX"
+
+    # The storefront PDP heading can render "<Vendor> <title> <SKU>" while
+    # checkout summary shows only <title>. Accept removing the trailing SKU
+    # token only when it matches the exact suffix of the PDP product handle.
+    for title in (pdp_title, pdp_title_stored):
+        normalized_title = normalize(title)
+        match = re.search(r"\s+(\S+)$", normalized_title)
+        if not match:
+            continue
+        identifier = match.group(1).strip()
+        if not re.search(r"\d", identifier):
+            continue
+        identifier_slug = re.sub(r"[^a-z0-9]+", "-", identifier.casefold()).strip("-")
+        if not identifier_slug or not pdp_slug.endswith(f"-{identifier_slug}"):
+            continue
+        title_without_identifier = normalized_title[: match.start()].rstrip()
+        if titles_match(title_without_identifier, cart_title):
+            return "PATH_CONFIRMED_TITLE_SUFFIX"
     return None
 
 
