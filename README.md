@@ -309,7 +309,7 @@ hashed offset. Recheck UI after operational changes.
 
 | Job | SCM script | Cases (`both`) | Cron | Stability |
 | --- | --- | ---: | --- | --- |
-| Mondressy - Website Smoke - Full | `Jenkinsfile.full` | 38 | `H H * * *` | Full/both |
+| Mondressy - Website Smoke - Full | `Jenkinsfile.full` | 44 | `H H * * *` | Full/both |
 | Mondressy - Website Smoke - Readonly | `Jenkinsfile.readonly` | 22 | `H */4 * * *` | None |
 | Shirees - Website Smoke - Full | `Jenkinsfile.full.shirees` | 44 | `H 18 * * *` | Full/both |
 | Shirees - Website Smoke - Readonly | `Jenkinsfile.readonly.shirees` | 22 | `H 1-23/4 * * *` | None |
