@@ -144,7 +144,7 @@ def test_mondressy_root_query_opens_search_with_home_controls(page, viewport):
 def test_shirees_allows_only_observed_root_home_query_with_visible_mobile_controls(page):
     page.set_content('''<header class="header__wrapper">
       <div id="logo"><a href="/">Shirees</a></div>
-      <button aria-label="Open navigation">Menu</button>
+      <a aria-label="Search our store" href="javascript:void(0)">Search</a>
     </header>''')
     config = BasePage.load_site_config(site_name="shirees")
     current = SearchPage(page, config, "mobile")
@@ -161,7 +161,7 @@ def test_shirees_allows_only_observed_root_home_query_with_visible_mobile_contro
         "https://www.shirees.com.attacker.test/?opaque=value", configured_url, home
     )
 
-    page.locator('button[aria-label="Open navigation"]').evaluate(
+    page.locator('a[aria-label="Search our store"]').evaluate(
         "element => element.style.display = 'none'"
     )
     assert not current._home_url_matches(

@@ -41,8 +41,10 @@ pages:
           by: css
           value: 'a[aria-label="Search our store"]:visible'
         mobile:
+          # The mobile drawer's search block can be rendered hidden; the
+          # header search icon opens the shared #slideout-search popover.
           by: css
-          value: 'button[aria-label="Open navigation"]'
+          value: 'a[aria-label="Search our store"]:visible'
       cart:
         by: css
         value: 'button[aria-label="Open cart"]:visible'
@@ -56,7 +58,7 @@ pages:
     submit_strategy: enter
     entry_strategy:
       desktop: direct_trigger
-      mobile: navigation_drawer
+      mobile: direct_trigger
     selectors:
       container:
         desktop:
@@ -64,28 +66,28 @@ pages:
           value: '#slideout-search'
         mobile:
           by: css
-          value: '#slideout-mobile-navigation'
+          value: '#slideout-search'
       open_state:
         desktop:
           by: css
           value: '#slideout-search:popover-open'
         mobile:
           by: css
-          value: '#slideout-mobile-navigation:popover-open'
+          value: '#slideout-search:popover-open'
       input:
         desktop:
           by: css
           value: '#search-slideout-input'
         mobile:
           by: css
-          value: '#search-mobile-navigation'
+          value: '#search-slideout-input'
       close:
         desktop:
           by: css
           value: '#slideout-search button[aria-label="Close search"]'
         mobile:
           by: css
-          value: '#slideout-mobile-navigation button[aria-label="Close navigation"]'
+          value: '#slideout-search button[aria-label="Close search"]'
       blocking_overlay_dismiss:
         by: css
         value: '[data-testid="modal"]:has(#trustoo-popup-optIn-title) button.ecomsend__Modal__CloseText:has-text("No, thanks")'

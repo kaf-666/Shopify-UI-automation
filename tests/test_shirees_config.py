@@ -40,6 +40,25 @@ def test_shirees_navigation_targets_mother_of_the_bride_menu() -> None:
     )
 
 
+def test_shirees_mobile_search_uses_header_trigger_and_slideout() -> None:
+    home_search = SHIREES["pages"]["home"]["selectors"]["search"]
+    assert home_search["mobile"]["value"] == 'a[aria-label="Search our store"]:visible'
+
+    search = SHIREES["pages"]["search"]
+    assert search["entry_strategy"] == {
+        "desktop": "direct_trigger",
+        "mobile": "direct_trigger",
+    }
+    selectors = search["selectors"]
+    for viewport in ("desktop", "mobile"):
+        assert selectors["container"][viewport]["value"] == "#slideout-search"
+        assert selectors["open_state"][viewport]["value"] == "#slideout-search:popover-open"
+        assert selectors["input"][viewport]["value"] == "#search-slideout-input"
+        assert selectors["close"][viewport]["value"] == (
+            '#slideout-search button[aria-label="Close search"]'
+        )
+
+
 def test_shirees_signed_request_profile_contract() -> None:
     access = SHIREES["access"]
 

@@ -305,9 +305,10 @@ pages:
     # for legacy tools that still read the single-product key.
     direct_urls:
       - /products/a-line-princess-scoop-lace-embroidery-mother-of-the-bride-dresses-floral-ankle-length-short-sleeves-mon2313179
-    # Full samples are intentionally different option models. Mondressy has no
-    # verified plugin-color sample, so only P1 and P3 run; do not pad with a
-    # duplicate. Readonly keeps direct_urls unchanged.
+    # Full samples are intentionally different option models. The fixed Direct
+    # samples cover P1 and P3; do not pad with a duplicate. Browse can also
+    # land on plugin-color products (properties[Color]) via the selectors below.
+    # Readonly keeps direct_urls unchanged.
     full_samples:
       - slot: 1
         url: /products/a-line-princess-scoop-lace-embroidery-mother-of-the-bride-dresses-floral-ankle-length-short-sleeves-mon2313179
@@ -325,7 +326,9 @@ pages:
       root_selector: "[data-product-id]"
       variants_selector: "[data-variant-json]"
       select_selector: "[data-product-select]"
-      color_label_selector: "[data-variant-color-label]"
+      # Native Color variants update the theme label; plugin Color properties
+      # (properties[Color]) update the SPB selector's visible color label.
+      color_label_selector: "[data-variant-color-label], #color-select-color"
 
     size_resolver:
       models:
@@ -392,9 +395,9 @@ pages:
 
       color:
         by: css
-        value: "fieldset[name=\"Color\"]"
+        value: "fieldset[name=\"Color\"], .shopify-color-selector"
         stability: HIGH
-        notes: radio swatch group; options = input[type=radio][name=Color].variant__input--color-swatch
+        notes: native radio swatch group or SPB plugin color selector (properties[Color])
 
       add_to_cart:
         by: css

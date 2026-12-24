@@ -144,6 +144,68 @@ def test_theme_binds_handlers_before_first_color_click(product):
     assert product.page.evaluate("window.added") == []
 
 
+def test_plugin_property_color_with_single_native_variant_matches(browser):
+    page = browser.new_page(viewport={"width": 390, "height": 664})
+    variants = [{"id": 11, "option1": "Navy Blue", "available": True}]
+    page.set_content('''<section data-product-id="1">
+      <form id="purchase"><h1 id="title">Dress</h1><span id="price">$155.99</span>
+      <div class="shopify-color-selector">
+        <span class="color-option-name">Color: <span id="color-select-color">Navy Blue</span></span>
+        <label title="Navy Blue"><input hidden type="radio" name="properties[Color]" value="Navy Blue" checked>Navy Blue</label>
+        <label title="Black"><input hidden type="radio" name="properties[Color]" value="Black">Black</label>
+      </div>
+      <div id="sizes"><label for="m">M</label><input hidden checked id="m" type="radio" name="properties[Size]" value="M"></div>
+      <select hidden name="id" data-product-select><option value="11">Navy Blue</option></select>
+      <button type="button" id="atc">Add</button></form>
+      <textarea hidden data-variant-json>VARIANTS</textarea></section>
+    '''.replace('VARIANTS', json.dumps(variants)))
+    config = _size_product_config()
+    config["pages"]["product"]["variant_sync"] = {
+        "root_selector": "[data-product-id]",
+        "variants_selector": "[data-variant-json]",
+        "select_selector": "[data-product-select]",
+        "color_label_selector": "[data-variant-color-label], #color-select-color",
+    }
+    config["pages"]["product"]["selectors"]["color"] = {
+        "by": "css",
+        "value": 'fieldset[name="Color"], .shopify-color-selector',
+    }
+    config["pages"]["product"]["selectors"]["price"] = {"by": "css", "value": "#price"}
+    product = ProductPage(page, config, "mobile")
+    try:
+        snapshot = product._variant_sync_snapshot("Navy Blue")
+        assert snapshot["variant_sync_status"] == "MATCH"
+        assert snapshot["submitted_variant_id"] == "11"
+        assert snapshot["expected_variant_id"] == "11"
+
+        page.evaluate('''() => {
+          document.querySelector('input[value="Black"]').checked = true;
+          document.querySelector('#color-select-color').textContent = 'Black';
+        }''')
+        snapshot = product._variant_sync_snapshot("Black")
+        assert snapshot["variant_sync_status"] == "MATCH"
+
+        page.evaluate("document.querySelector('#color-select-color').textContent = 'Navy Blue'")
+        assert product._variant_sync_snapshot("Black")["variant_sync_status"] == "MISMATCH"
+
+        page.evaluate('''() => {
+          document.querySelector('[data-variant-json]').value =
+            JSON.stringify([{id: 11, option1: 'Navy Blue', available: true},
+                            {id: 22, option1: 'Black', available: true}]);
+          document.querySelector('#color-select-color').textContent = 'Black';
+        }''')
+        assert product._variant_sync_snapshot("Black")["variant_sync_status"] == "INCOMPLETE"
+
+        page.evaluate('''() => {
+          document.querySelector('[data-variant-json]').value =
+            JSON.stringify([{id: 11, option1: 'Navy Blue', available: true}]);
+          document.querySelector('input[value="Black"]').name = 'Color';
+        }''')
+        assert product._variant_sync_snapshot("Black")["variant_sync_status"] == "INCOMPLETE"
+    finally:
+        page.close()
+
+
 def test_direct_selection_also_waits_for_theme(product):
     enable_theme_gate(product)
     product.page.evaluate('''() => {
