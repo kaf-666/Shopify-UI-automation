@@ -66,13 +66,17 @@ Mutation auditing, variant identity verification and cleanup are unchanged.
 
 Mondressy's `product.variant_sync` profile also checks the theme's master
 `[data-product-select]` value against `[data-variant-json]` and the checked
-native options, plus the displayed color label. These are read together from
-the main product container, excluding recommendation widgets. The submitted
-variant must match continuously during the same 200 ms stability window;
-asynchronous updates use the existing deadline. Missing metadata, ambiguous
-options and stale variant IDs fail before ATC, with `variant_sync_status`,
-`submitted_variant_id` and `expected_variant_id` in the bounded diagnostics.
-The check only observes state; it never sets a variant ID or reselects a swatch.
+native options, plus the displayed color label. For products whose Color and
+Size are plugin properties (`properties[Color]` / `properties[Size]`) with a
+single available native variant, the same check verifies that one variant ID
+and the SPB plugin color label (`#color-select-color`). These are read together
+from the main product container, excluding recommendation widgets. The
+submitted variant must match continuously during the same 200 ms stability
+window; asynchronous updates use the existing deadline. Missing metadata,
+ambiguous options and stale variant IDs fail before ATC, with
+`variant_sync_status`, `submitted_variant_id` and `expected_variant_id` in the
+bounded diagnostics. The check only observes state; it never sets a variant ID
+or reselects a swatch.
 
 Mondressy also opts into `variant_sync.initialization: archetype_product`.
 Pre-selection waits for the theme's registered product/variant controller to

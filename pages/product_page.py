@@ -735,18 +735,30 @@ class ProductPage(BasePage):
                 const norm = s => String(s || '').trim().toLowerCase();
                 if (colors.length !== 1 || norm(colors[0].value) !== norm(expectedColor))
                     return result;
-                const options = [...root.querySelectorAll(
-                    'input[type="radio"][data-index]:checked, select[data-index]')];
-                if (!options.includes(colors[0])) return result;
-                // Every native option group must have one selected value.
-                const keys = new Set([...root.querySelectorAll(
-                    'input[type="radio"][data-index], select[data-index]')]
-                    .map(el => el.dataset.index));
-                if (!keys.size || [...keys].some(key =>
-                    options.filter(el => el.dataset.index === key).length !== 1) ||
-                    [...keys].some(key => !/^option[123]$/.test(key))) return result;
-                const matches = variants.filter(variant => options.every(el =>
-                    norm(variant[el.dataset.index]) === norm(el.value)));
+                const nativeOptionEls = [...root.querySelectorAll(
+                    'input[type="radio"][data-index], select[data-index]')];
+                const pluginColor = !colors[0].hasAttribute('data-index') &&
+                    /^properties\[/i.test(colors[0].name || '');
+                let matches;
+                if (!nativeOptionEls.length) {
+                    // Plugin-property option models (for example
+                    // properties[Color] and properties[Size]) have no native
+                    // option data-index radios. Their product must still have
+                    // exactly one available native variant to submit.
+                    if (!pluginColor || variants.length !== 1) return result;
+                    matches = variants;
+                } else {
+                    const options = [...root.querySelectorAll(
+                        'input[type="radio"][data-index]:checked, select[data-index]')];
+                    if (!options.includes(colors[0])) return result;
+                    // Every native option group must have one selected value.
+                    const keys = new Set(nativeOptionEls.map(el => el.dataset.index));
+                    if (!keys.size || [...keys].some(key =>
+                        options.filter(el => el.dataset.index === key).length !== 1) ||
+                        [...keys].some(key => !/^option[123]$/.test(key))) return result;
+                    matches = variants.filter(variant => options.every(el =>
+                        norm(variant[el.dataset.index]) === norm(el.value)));
+                }
                 if (matches.length !== 1 || matches[0].available !== true) return result;
                 result.expected_variant_id = String(matches[0].id);
                 result.submitted_variant_id = String(selects[0].value || '');
