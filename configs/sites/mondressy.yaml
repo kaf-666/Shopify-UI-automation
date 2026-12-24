@@ -305,14 +305,15 @@ pages:
     # for legacy tools that still read the single-product key.
     direct_urls:
       - /products/a-line-princess-scoop-lace-embroidery-mother-of-the-bride-dresses-floral-ankle-length-short-sleeves-mon2313179
-    # Full samples are intentionally different option models. The fixed Direct
-    # samples cover P1 and P3; do not pad with a duplicate. Browse can also
-    # land on plugin-color products (properties[Color]) via the selectors below.
+    # Full samples cover all three option models with unique PDPs.
     # Readonly keeps direct_urls unchanged.
     full_samples:
       - slot: 1
         url: /products/a-line-princess-scoop-lace-embroidery-mother-of-the-bride-dresses-floral-ankle-length-short-sleeves-mon2313179
         option_model: color_variant_size_plugin
+      - slot: 2
+        url: /products/sheath-column-square-collar-long-sleeves-satin-tulle-ankle-length-wedding-guest-dresses-ruched-cocktail-dresses-mon8041531
+        option_model: color_size_plugin
       - slot: 3
         url: /products/sheath-column-one-shoulder-tulle-wedding-guest-dresses-floor-length-sleeveless-floral-lace-mon8040357w
         option_model: color_size_variant
