@@ -117,7 +117,8 @@ class SearchPage(BasePage):
             # click. On mobile the navigation is a light-dismiss popover:
             # clicking outside it (even the modal close button) closes the
             # drawer and makes the search input non-editable for the next step.
-            dismiss.evaluate("el => el.click()")
+            from utils.browser import dismiss_blocking_overlay_control
+            dismiss_blocking_overlay_control(dismiss)
 
     # ------------------------------------------------------------------ 状态
     def is_open(self) -> bool:

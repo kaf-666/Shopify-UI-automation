@@ -9,7 +9,11 @@ from playwright.sync_api import sync_playwright
 
 from pages.cart_drawer import CartDrawer
 from pages.search_page import SearchPage
-from utils.browser import load_site_config
+from utils.browser import (
+    dismiss_blocking_overlay_control,
+    install_blocking_overlay_handler,
+    load_site_config,
+)
 from utils.site_config_validator import SiteConfigValidationError, validate_site_config_mapping
 
 
@@ -142,6 +146,52 @@ def test_search_input_validation_dismisses_a_focus_stealing_overlay(engine) -> N
         search.validate_input_usable()
         assert page.locator("#modal").count() == 0
         assert page.evaluate("() => document.activeElement && document.activeElement.id") == "search-mobile-navigation"
+    finally:
+        browser.close()
+        playwright.stop()
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_blocking_overlay_handler_dismisses_real_close_control(engine) -> None:
+    config = {
+        "pages": {
+            "home": {
+                "selectors": {
+                    "blocking_overlay_dismiss": {"by": "css", "value": "#close"}
+                }
+            }
+        }
+    }
+    playwright = sync_playwright().start()
+    browser = getattr(playwright, engine).launch(headless=True)
+    try:
+        page = browser.new_page()
+        page.set_content('''
+            <div id="modal" style="position:fixed;inset:0;z-index:99;background:white">
+              <button id="close" onclick="this.parentElement.remove()">No, thanks</button>
+            </div>
+            <button id="target" onclick="document.body.dataset.clicked='1'">Go</button>
+        ''')
+        install_blocking_overlay_handler(page, config)
+        page.locator("#target").click(timeout=5000)
+        assert page.locator("#modal").count() == 0
+        assert page.locator("body").get_attribute("data-clicked") == "1"
+    finally:
+        browser.close()
+        playwright.stop()
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_overlay_dismiss_does_not_wait_full_timeout_for_detached_control(engine) -> None:
+    playwright = sync_playwright().start()
+    browser = getattr(playwright, engine).launch(headless=True)
+    try:
+        page = browser.new_page()
+        page.set_default_timeout(45_000)
+        page.set_content("<button id='target'>Go</button>")
+        started = time.monotonic()
+        dismiss_blocking_overlay_control(page.locator("#already-gone").first)
+        assert time.monotonic() - started < 3
     finally:
         browser.close()
         playwright.stop()
