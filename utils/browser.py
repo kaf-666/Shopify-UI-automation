@@ -314,6 +314,35 @@ class BrowserRuntime:
             raise RuntimeError("; ".join(errors))
 
 
+BLOCKING_OVERLAY_DISMISS_TIMEOUT_MS = 1_000
+
+
+def dismiss_blocking_overlay_control(control) -> None:
+    """Click a declared overlay close control without a full action timeout.
+
+    The popup can be removed between Playwright noticing it as an interception
+    target and the handler running. Locator evaluation would otherwise wait for
+    the page's 45-second default timeout on an already detached node.
+    """
+    try:
+        handle = control.element_handle(
+            timeout=BLOCKING_OVERLAY_DISMISS_TIMEOUT_MS
+        )
+    except Exception:
+        return
+    if handle is None:
+        return
+    try:
+        handle.evaluate("el => el.click()")
+    except Exception:
+        pass
+    finally:
+        try:
+            handle.dispose()
+        except Exception:
+            pass
+
+
 def install_blocking_overlay_handler(page: Page, site_config: Optional[dict]) -> None:
     """Dismiss a site-declared first-visit overlay before an action is blocked.
 
@@ -340,11 +369,7 @@ def install_blocking_overlay_handler(page: Page, site_config: Optional[dict]) ->
         # Activate the offer app's own close control directly. A real pointer
         # click can be intercepted by a search dialog or another overlay layer;
         # the app's React/Polymer click handler still needs the native click.
-        try:
-            dismiss.evaluate("el => el.click()")
-        except Exception:
-            # A later action will surface a real blocking overlay if one exists.
-            return
+        dismiss_blocking_overlay_control(dismiss)
 
     page.add_locator_handler(dismiss, _dismiss)
 
