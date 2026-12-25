@@ -33,6 +33,13 @@ def test_mondressy_color_selector_supports_plugin_color_properties() -> None:
     assert ".shopify-color-selector" in color_selector
 
 
+def test_mondressy_mobile_search_uses_visible_header_trigger() -> None:
+    home = MONDRESSY["pages"]["home"]
+
+    assert home["url"] == "/"
+    assert home["selectors"]["search"]["mobile"]["value"] == "a.js-search-header:visible"
+
+
 def test_mondressy_variant_sync_reads_both_color_labels() -> None:
     sync = MONDRESSY["pages"]["product"]["variant_sync"]
 
