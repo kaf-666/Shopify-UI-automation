@@ -60,9 +60,9 @@ pages:
           notes: theme JS hook; mobile-only duplicate excluded
         mobile:
           by: css
-          value: "a.js-search-header.medium-up--hide"
+          value: "a.js-search-header:visible"
           stability: HIGH
-          notes: mobile-only search trigger
+          notes: visible shared header search trigger; mobile-only class may be absent
 
       cart:
         by: css
